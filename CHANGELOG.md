@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+For contributors and coding agents; the router itself does not change.
+
+- `npm run verify` runs every CI check, and `npm run setup` now turns on the git hooks, so pre-push runs `verify` and gitleaks in every fresh clone and worktree.
+- A new `PR rules` check fails a `lib/` or `hooks/` change that adds no line under `## Unreleased`, and a version change outside a `release/*` branch. The `skip-changelog` label waives the first rule for changes users cannot see.
+- Biome refuses Node built-ins, `fetch`, `process` and timers in `lib/`, and both golden sets regenerate with `UPDATE_GOLDEN=1`.
+- `npm run release -- prepare|tag|wait X.Y.Z` scripts the maintainer's release steps.
+- AGENTS.md lists only the rules no tool checks, each with its reason; CONTRIBUTING.md gains a Releases section.
+
 ## 1.37.0 (2026-12-13)
 
 ### Summary
