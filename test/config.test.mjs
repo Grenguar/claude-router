@@ -56,6 +56,23 @@ for (const [id, label, model] of [
   });
 }
 
+test('auto tuning merges by field, remains optional, and rejects unsafe or misspelled values', () => {
+  const config = loadConfig({ userFile: { autoTuning: { balancedCreditGap: 0.5 } } });
+  assert.deepEqual(config.autoTuning, { costDiscount: 0.5, balancedCreditGap: 0.5, qualityHeadroom: 0.5 });
+  assert.equal(config.routingEngine, 'table');
+  for (const autoTuning of [
+    null,
+    { typo: 1 },
+    { costDiscount: -1 },
+    { costDiscount: 1.5 },
+    { balancedCreditGap: 0 },
+    { balancedCreditGap: 0.25 },
+    { qualityHeadroom: '0' },
+    { qualityHeadroom: 1 },
+  ])
+    assert.throws(() => loadConfig({ userFile: { autoTuning } }), /autoTuning/);
+});
+
 test('routingEngine defaults to table and accepts only the strict engine enum', () => {
   assert.equal(loadConfig().routingEngine, 'table');
   for (const routingEngine of ['table', 'shadow', 'auto'])

@@ -198,9 +198,57 @@ Set it in this file, or with `/router engine table|shadow|auto`, which saves a p
 
 - **`table` (default):** the deterministic tier-by-activity routes are used. Routing modes transform those routes before the table policy.
 - **`shadow`:** the table still sends every request. The automatic engine records one-step proposals against the real incumbent and cache, without keeping a separate route history or asking the classifier again. The Now pane notes a proposal that differs from the route that ran, with its next-turn estimate. `/router decisions` shows demand, target, capability (or unknown), outcome, a next-turn estimate and, when recorded, the route auto would serve past its move gates with the reason ([shadow rows](auto-engine.md#shadow-rows)). While shadow is enabled, the main-turn hook also records bounded replay traces. Export with `/router trace export`; for the work profile (`CLAUDE_CONFIG_DIR=~/.claude-team`) the file is `~/.claude-team/router-traces.json`. Retain all incremental export and rollover files. From a source checkout, run `node scripts/replay-traces.mjs ~/.claude-team/router-traces.json`, adding every rollover file as another argument. The export lives beside the selected profile config; the replay CLI is not included in the npm package. Replay checks table fidelity first; evaluation and exposure gates remain unestablished. See [evaluation](evaluation.md#replay-trace-recorder).
-- **`auto`:** the stateful engine selects each main-turn model and effort from the configured catalog using classifier demand, a mode margin, and hard/cache constraints. It does not use route tables or mode policy patches. Tier pins set exact demand for one turn, without a mode margin, and still obey hard constraints. A first routed decision can move from a known below-requirement native model to a declared qualifying candidate under the normal switch-tax and cash gates; failures can escalate to stronger eligible candidates. Demand, votes, holds and routed demand persist across turns. If no eligible candidate fits, the native request is kept with reason `no-route-native`; after an observed provider fallback, the rest of that turn stays native, and the next turn can re-enter an eligible route. A model whose turn ended on an API error, or every model of an account with a used-up quota, is held out of its candidates, so the next turn routes around it ([When a model fails](user-guide.md#when-a-model-fails)); the replacement comes from the catalog rather than the `fallbacks` chains, and when the hold ends the ordinary demand, switch-tax and cache gates decide whether the route moves back. A subagent spawn whose routed model is held keeps Claude Code's own model.
+- **`auto`:** the stateful engine selects each main-turn model and effort from the configured catalog using classifier demand, [Auto presets](#auto-presets), and hard/cache constraints. It does not use route tables or mode policy patches. Tier pins set exact demand for one turn, without a mode margin, and still obey hard constraints. A first routed decision can move from a known below-requirement native model to a declared qualifying candidate under the normal switch-tax and cash gates; failures can escalate to stronger eligible candidates. Demand, votes, holds and routed demand persist across turns. If no eligible candidate fits, the native request is kept with reason `no-route-native`; after an observed provider fallback, the rest of that turn stays native, and the next turn can re-enter an eligible route. A model whose turn ended on an API error, or every model of an account with a used-up quota, is held out of its candidates, so the next turn routes around it ([When a model fails](user-guide.md#when-a-model-fails)); the replacement comes from the catalog rather than the `fallbacks` chains, and when the hold ends the ordinary demand, switch-tax and cache gates decide whether the route moves back. A subagent spawn whose routed model is held keeps Claude Code's own model.
 
-Auto asks the active classifier for demand. Configure a classifier credential when the provider requires a key; local Ollama needs no key. Without classifier advice, the engine cannot detect demand and holds the startup route; a qualifying startup capability move based on the prompt tier may still occur.
+### Auto presets
+
+For this project, run `/router engine auto` once, then `/router mode cost`, `/router mode balanced` or
+`/router mode quality` for the session. Check the engine and mode in `/router`. To go back to table routes
+while keeping Auto comparisons, run `/router engine shadow`.
+
+For all projects using this profile, set `"routingEngine": "auto"`. Project overrides still win.
+You don't need to edit the tier table. Custom profiles still need valid routes for switching back to table.
+Check each model's `billing`: Auto trusts `plan` and `credits`; it cannot check your invoice.
+
+| Mode | Default requirement | Preference among qualifying routes |
+| --- | --- | --- |
+| `cost` | Demand minus 0.5 | Prefer the plan. If only credits qualify, choose by estimated cost. |
+| `balanced` | Demand as classified | Prefer the plan. At demand 2 or above, prefer credits if they beat the best qualifying plan by at least 1 capability point. Plan pressure is a separate reason to use credits. |
+| `quality` | Demand plus 0.5 | At demand 2 or above, seek another 0.5 point when available. Prefer plan routes within that group. |
+
+Requirements stay within 0–3. Auto checks availability, holds, context, images, allowed efforts and
+the cold-write cap first. It ranks the preferred group by the upper cost estimate. If nothing qualifies,
+the existing [fallback rules](auto-engine.md) apply. A target is not a promise to switch: see
+`/router decisions`. Tier pins skip the preferences for one turn, not the hard limits.
+
+**When balanced can spend credits.** If an unexpired Claude 5-hour or 7-day window reports at least 85% used
+and both payment types qualify, balanced prefers credits. Router shows a notice once per session when it
+uses credits under that preference. This requires every plan model to have a `claude-` ID and use the default
+Claude plan account. Missing readings, a missing reset, a Codex plan or multiple plan accounts do not trigger
+it. Use `cost` to keep preferring the plan. None of these modes is a spending limit.
+
+**Optional tuning.** These are the defaults when you select Auto. Add only the fields you want to change
+to the profile, not to a project file. Update Router first: older versions reject unknown settings.
+
+```json
+{
+  "routingEngine": "auto",
+  "mode": "balanced",
+  "autoTuning": {
+    "costDiscount": 0.5,
+    "balancedCreditGap": 1,
+    "qualityHeadroom": 0.5
+  }
+}
+```
+
+- `costDiscount`: 0, 0.5 or 1. Set 0 to require full demand even in cost mode.
+- `balancedCreditGap`: 0.5, 1 or 1.5. Set 0.5 to accept a smaller gain. At 1.5 a gain alone cannot
+  justify credits on this scale; plan pressure or lack of an adequate plan can still do so.
+- `qualityHeadroom`: 0 or 0.5. Set 0 to keep the quality requirement without seeking extra capability.
+
+Auto asks the active classifier for demand. Configure its credential if needed; local Ollama needs no key.
+Without advice Auto can still apply startup preferences at baseline demand.
 
 Auto ranks models using per-effort capabilities from your profile's `models.<alias>.capability` maps, built-in seeds, or benchmark evidence. Without any of these, auto cannot identify a known adequate target; unknown is not zero or proof of adequacy. Built-in Haiku declares `medium: 0` and `high: 1`; Opus declares `medium: 2` and `xhigh: 3`. These are policy seeds, not measured quality. For Codex models, see [bundled and local evidence coverage](evidence.md#codex-model-coverage). Capability maps replace inherited maps atomically; changing a model ID clears stale inherited capabilities. See [capability evidence](providers.md#capability-evidence).
 

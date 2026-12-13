@@ -7,7 +7,7 @@ It has no I/O. Opt-in `routingEngine: "auto"` uses the stateful adapter `lib/aut
 
 All functions take one object. Pass the original validated config, including its catalog, cache settings and
 base `policy`. Do not pass `applyMode(config, mode)`: per-mode policy patches belong to the table engine only.
-The automatic mode changes only the capability requirement.
+The [Auto presets](configuration.md#auto-presets) set a capability requirement and rank qualified routes by payment source and capability.
 
 A route is `{ model: alias, effort: string | number | null }`. Generated candidates use only supported strings,
 or `null` for a model with `efforts: []`. A real native incumbent with an unresolved null or finite numeric effort
@@ -23,6 +23,8 @@ The facts object uses the existing controller shapes:
 - `models`: cache key → `{ prefixTokens, lastAt, ... }`;
 - `effort`: native session effort, and `lastRequest: { model, effort, tokens, outputTokens, ... }`;
 - `ineligible`: model IDs excluded for this history;
+- `planPressure`: true only for a current, attributable Claude quota window near its limit. The hook
+  derives it from the same usage summary as context. An absent flag is false.
 - `dwellAllowed`: a separate boolean for physical downgrades, required even on a new task. Set it to
   `requests - switchedAt.requests >= config.policy.minDwellRequests`, using the actual route's last switch and
   request counter. At session start, before any request/switch exists, set it to true. Missing means false.
@@ -46,7 +48,7 @@ before assessing cache state, as the table controller's economic config does.
 | `initialIncumbentState` | `{ config, incumbent, facts }`                                                                                         | Baseline demand with actual known incumbent capability as routed demand           |
 | `advanceDemand`         | `{ config, state, advice = null, facts, pin = null, boundedExecute = false }`                                          | `{ raw, level, reason, headroom, escalated, state }`                              |
 | `assessCandidates`      | `{ config, facts, now, incumbent, contextKnown = Number.isFinite(facts.contextTokens), availableModels, nativeModel }` | Candidate facts array                                                             |
-| `selectTarget`          | `{ candidates, demand, mode = 'balanced', headroom = false, escalation = false }`                                      | `{ outcome, route, capability, requirement, estimate, reason, headroom, capped }` |
+| `selectTarget`          | `{ candidates, demand, mode = 'balanced', tuning, planPressure, pinned, headroom, escalation }`                                      | `{ outcome, route, capability, requirement, estimate, reason, headroom, capped }` |
 | `decideMove`            | `{ config, state, demandResult, target, candidates, advice = null, facts, now, changeCause = null, startup = false }`  | `{ move, route, reason, evidence, estimate, state }`                              |
 | `proposeAutoRoute`      | Combined inputs above, using `incumbent` and optional `state`                                                          | `{ demand, candidates, target, move, state }`                                     |
 
@@ -61,7 +63,7 @@ State includes integer `demand`, `turn`, `votes`, `holdUntilTurn`, `escalatedSig
 The caller supplies `boundedExecute: true` only for an already accepted bounded execute/ops phase, never
 for a goal label alone or verify/report phases. An escalation hold protects the raised demand.
 
-Each candidate has `route`, `requestKey` (canonical physical identity), `capability` (number or null), `eligible`, `reasons`, `incumbent`, `selectable`,
+Each candidate with a model has `route`, `billing`, `requestKey` (canonical physical identity), `capability` (number or null), `eligible`, `reasons`, `incumbent`, `selectable`,
 `cache`, `coldWriteUsd` and `estimate`. The incumbent is assessed even if it left the catalog.
 A native unresolved effort is included in normal target comparison so it wins equal estimates, but cannot be
 nominated as a new non-incumbent route. Declared-below-demand candidates still precede an unknown incumbent.
@@ -89,9 +91,10 @@ The cheaper-move and downgrade economics of `decideMove` (`switchEconomics` and 
 also stay unscaled: they price the difference in output rates over the last reply's length, the same for every effort.
 Target selection can therefore rank a route cheaper by its scaled estimate while the move gate prices the switch
 differently. With an automatic cache, the switch tax has no output part.
-Selection uses the conservative `maxUsd` bound, then the incumbent, lower sufficient declared capability and
-config order. The mode margin supplies headroom through the requirement, not a tie preference. Automatic prefix
-caches have no assumed TTL or warm-cache exemption.
+Once the preset chooses a group, selection uses the conservative `maxUsd` bound, then the incumbent, lower
+sufficient declared capability and config order. A normal preference only narrows a pool that meets demand.
+It does not change unknown-only fallback or the search for a stronger route during escalation. Automatic
+prefix caches have no assumed TTL or warm-cache exemption.
 Switch gates use the existing route-to-route `switchingTaxUsd` and `downgradeTaxUsd` math.
 These are conditional estimates, not expected costs or measured savings.
 
@@ -102,7 +105,7 @@ and always assess the real incumbent/cache; do not retain a hypothetical target 
 Pass `escalation: demand.escalated` and `headroom: demand.headroom` to `selectTarget`. After either escalation or
 pending-headroom selection, copy `target.headroom` back to the returned demand state's `headroom` field.
 It is true only on exhausted escalation, permitting retry if a stronger candidate becomes eligible.
-Target reasons are null, `escalation`, `escalation-unknown` (unknown capability) and `escalation-exhausted`.
+Target reasons are null, `prefer-plan`, `plan-pressure`, `credit-gap`, `quality-headroom`, `escalation`, `escalation-unknown` (unknown capability) or `escalation-exhausted`.
 A declared stronger eligible request precedes unknown alternatives; neither search can return the same physical
 request via another alias. The facade performs this headroom feedback automatically.
 
@@ -124,17 +127,21 @@ including table decisions and pins. Reload, off/on, engine changes and compactio
 conservatively count as consumed. This adds no configuration flag or state version.
 Startup qualification uses the selector's existing `target.requirement`: effective demand after any accepted
 bounded-execute discount plus the mode margin. It does not cancel that discount or invent an undiscounted floor.
-Only a declared known incumbent below that requirement and a declared target meeting it can qualify; unknown
-capability never grants startup evidence. After unchanged demand voting, qualifying startup movement takes
+A rated target must meet the requirement. The incumbent can be below it, or a preset can justify a different
+payment source or extra capability. A listed but unrated credit effort can yield to a rated plan target with
+a classifier tier; this does not assign that effort a rating. A numeric or unresolved native effort does not
+receive this exception. After unchanged demand voting, qualifying startup movement takes
 priority over classifier upgrade/downgrade movement and uses mass 1 through the same base-policy explicit-up
 switch-tax gate. All candidate hard constraints and the cash cap still apply; this is not a forced move.
 A blocked first decision consumes the chance, so there is no second-turn startup retry. For example, native
 capability 0, baseline 1 and first low probability 0.57 can move with startup mass 1; the same probability on an
 ordinary later demand upgrade still needs the unchanged classifier mass gate. Fresh micro advice that reduces
-effective demand to 0 does not authorize startup when capability 0 already meets the resulting requirement.
+effective demand to 0 does not by itself authorize startup when capability 0 already meets the requirement.
 Startup move reason and route cause are `startup`, not `mode`. Replay compares accepted automatic mode/catalog
 evidence rather than treating table-only pin config snapshots as catalog edits; genuine edits survive pins.
-The live adapter and replay fingerprint the actual allowed configured aliases, including native `default` resolution.
+The live adapter and replay fingerprint the tuning and allowed aliases, including native `default` resolution.
+At unchanged demand a discretionary preset move waits for recovery, dwell and a same-task checkpoint. A
+payment change need not lower the list price. An explicit stronger mode or catalog move still takes priority.
 An allowlist expansion is catalog evidence; reordering it, cache warmth and routine response-ID resolution are not.
 
 A strongly supported lower tier needs only one downgrade vote at a new goal with low continuation probability, or at a report phase after a verified checkpoint. Both require an accepted activity on a new, non-progress turn. Dwell, switch economics and failure holds still apply; a tool step or a weak classification is not a reset.
@@ -144,7 +151,7 @@ Profile `autoUse` rules constrain physical candidates, including the incumbent a
 Tier pins accept a tier string or integer 0..3. They are one-turn overrides: no mode margin and no move gates,
 but normal candidate constraints, outcome precedence and incumbent ties. The facade returns the pinned route
 with `move: false`, reason `pinned` and unchanged state. The caller resumes the pre-pin incumbent and state on
-the next unpinned turn. With the lower-level API, pass `mode: 'balanced'` to `selectTarget` for a pinned demand.
+the next unpinned turn. With the lower-level API, pass `pinned: true` to `selectTarget` for a tier pin. Keywords retain the mode preferences.
 Exact model/effort pins remain the controller's separate responsibility.
 
 An observed native fallback records `incumbentOrigin: 'external-fallback'` and rebases the physical incumbent without

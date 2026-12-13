@@ -102,8 +102,8 @@ Compaction preserves an existing trace with an explicit reset; `/clear` permits 
 Run `/router trace export` to merge retained traces into `router-traces.json` beside the selected profile's
 router config. The command also works after switching back to `table`; ordinary table turns do no trace I/O.
 Exports overwrite their previous JSON after merging; near 3 MiB, a new dated `router-traces-*.json` file receives
-the retained snapshot instead. Keep all export files for offline replay. Known taint is never erased by a longer
-or newer clean prefix. **Delete history** clears stored traces in any mode, this session's at once and other sessions' in the background, and an export leaves out any trace from before it, but exported files remain user-owned:
+the retained snapshot instead. Keep all export files for offline replay. Merging compatible prefixes keeps the longest sequence, even if the shorter one is newer.
+The latest timestamp and known taint survive either order. **Delete history** clears stored traces in any mode, this session's at once and other sessions' in the background, and an export leaves out any trace from before it, but exported files remain user-owned:
 the host filesystem API has no unlink operation.
 
 There is no live exposure, routing-quality result or savings claim from this recorder yet.
@@ -139,7 +139,14 @@ The implementation follows [design §5.1 and §6 step 5](plans/2026-11-16-auto-r
 
 **Mode meaning:** fidelity and both comparisons follow the recorded mode-change history. Output is partitioned by
 the mode active on each request, not three artificial reruns. Table uses the recorded transformed config; auto
-uses the recorded base policy, with mode only as the capability margin. There is no forced-mode option.
+uses the recorded base policy and [Auto presets](configuration.md#auto-presets). New traces record tuning
+and an operation flag for plan pressure, not the raw quota windows. Older traces use default tuning and no
+pressure. There is no forced-mode option.
+
+Each engine's `byBilling` splits requests and conditional cost ranges into `plan`, `credits` and `unknown`
+using the captured catalog. Manual and external requests, native fallbacks, absent payment data and conflicting
+aliases are unknown. Each group reports priced and unpriced counts separately. A plan's API-equivalent price
+is not an extra charge, and a lower total can still mean more spending on credits.
 
 The report has `fidelity`, `coverage`, `exposureDiagnostic` and anonymous numbered `sessions[].modes`. Each mode
 contains both engines' conditional cost range, priced/unpriced request counts, effort mix, switches and disagreement

@@ -106,6 +106,112 @@ for (const [phase, continuation, checkpoint, midTurn, expected] of [
     assert.equal(result.demand.raw, expected);
   });
 
+// The plan model costs more at list price. These check what runs, not just the cheapest target.
+for (const [mode, expected] of [
+  ['cost', 'plan'],
+  ['balanced', 'plan'],
+  ['quality', 'premium'],
+]) {
+  test(`${mode} starts on the preferred qualified route even when the native credit model fits`, () => {
+    const cfg = config({
+      a: model(2, 0.1, { billing: 'credits' }),
+      plan: model(2.5, 4),
+      premium: model(3, 8, { billing: 'credits' }),
+    });
+    const result = run({ config: cfg, mode, startup: true, state: initialAutoState({ demand: 2 }) });
+    assert.equal(result.target.route.model, expected);
+    assert.equal(result.move.route.model, expected);
+  });
+}
+
+test('balanced spends credits for a full capability step, not for ordinary low demand', () => {
+  const cfg = config({ a: model(2, 1), b: model(3, 3, { billing: 'credits' }) });
+  assert.equal(targetFor(cfg, 2).target.route.model, 'b');
+  assert.equal(targetFor(cfg, 1).target.route.model, 'a');
+  assert.equal(targetFor(cfg, 2, 'cost').target.route.model, 'a');
+  assert.equal(targetFor(cfg, 2, 'balanced', { held: ['b'] }).target.route.model, 'a');
+});
+
+test('a profile can tune the three presets independently without weakening a tier pin', () => {
+  const cfg = config(
+    { a: model(1, 1), b: model(2.5, 2), c: model(3, 6, { billing: 'credits' }) },
+    { autoTuning: { costDiscount: 1, balancedCreditGap: 0.5, qualityHeadroom: 0 } },
+  );
+  const target = (mode, pin = null) =>
+    run({ config: cfg, mode, pin, state: initialAutoState({ demand: 2 }) }).target.route.model;
+  assert.equal(target('cost'), 'a');
+  assert.equal(target('balanced'), 'c');
+  assert.equal(target('quality'), 'b');
+  assert.equal(target('cost', 'medium'), 'b');
+});
+
+test('a switch from credits to plan at unchanged demand respects dwell, progress and recovery', () => {
+  const cfg = config({ a: model(2, 0.1, { billing: 'credits' }), b: model(2, 4) });
+  const state = initialAutoState({ demand: 2 });
+  const serve = (extra, patch = {}) =>
+    run({ config: cfg, mode: 'cost', state: { ...state, ...patch }, facts: facts(extra) }).move;
+  assert.equal(serve({}).route.model, 'b');
+  assert.equal(serve({ dwellAllowed: false }).reason, 'dwell-held');
+  assert.equal(serve({ progress: true, downAllowed: false }).reason, 'downgrade-held');
+  assert.equal(serve({}, { holdUntilTurn: 2 }).reason, 'hold');
+});
+
+test('balanced pressure never admits a route below demand, a held route or a cold write over the cap', () => {
+  const cfg = config({
+    a: model(2, 4),
+    b: model(1, 0.01, { billing: 'credits' }),
+    c: model(2, 0.1, { billing: 'credits' }),
+    d: model(3, 3000, { billing: 'credits' }),
+  });
+  const choose = (mode, held = []) =>
+    run({ config: cfg, mode, held, facts: facts({ planPressure: true }), state: initialAutoState({ demand: 2 }) })
+      .target;
+  assert.equal(choose('balanced').route.model, 'c');
+  assert.equal(choose('balanced', ['c']).route.model, 'a');
+  assert.equal(choose('cost').route.model, 'a');
+});
+
+test('a credit alternative cannot hide quality headroom on the current plan', () => {
+  const cfg = config({ a: model(2.5, 1), b: model(3, 4), c: model(3, 6, { billing: 'credits' }) });
+  const result = run({ config: cfg, mode: 'quality', state: initialAutoState({ demand: 2 }) });
+  assert.equal(result.target.route.model, 'b');
+  assert.equal(result.move.route.model, 'b');
+  assert.equal(result.move.reason, 'quality-headroom');
+});
+
+test('quality can use equally strong included capacity even with lower-rated plans in the catalog', () => {
+  const cfg = config({ a: model(3, 1, { billing: 'credits' }), b: model(3, 4), c: model(2.5, 2) });
+  const result = run({ config: cfg, mode: 'quality', state: initialAutoState({ demand: 2 }), changeCause: 'mode' });
+  assert.equal(result.move.route.model, 'b');
+});
+
+test('a quality mode upgrade is not a discretionary change of payment source', () => {
+  const cfg = config({
+    a: model(2, 1, { billing: 'credits' }),
+    b: model(2.5, 4),
+    c: model(2.5, 2, { billing: 'credits' }),
+  });
+  const result = run({
+    config: cfg,
+    mode: 'quality',
+    state: initialAutoState({ demand: 2 }),
+    changeCause: 'mode',
+    facts: facts({ dwellAllowed: false }),
+  });
+  assert.equal(result.move.reason, 'explicit-up');
+  assert.equal(result.move.route.model, 'b');
+});
+
+test('balanced can act on a capability gap at a checkpoint after a temporary hold clears', () => {
+  const cfg = config({ a: model(2, 1), b: model(3, 3, { billing: 'credits' }) });
+  const args = { config: cfg, mode: 'balanced', state: initialAutoState({ demand: 2 }) };
+  const held = run({ ...args, held: ['b'] });
+  assert.equal(held.move.route.model, 'a');
+  const pending = run({ ...args, state: held.state, facts: facts({ midTurn: true, downAllowed: false }) });
+  assert.equal(pending.move.route.model, 'a');
+  assert.equal(run({ ...args, state: pending.state }).move.route.model, 'b');
+});
+
 test('pinning high across turns cannot keep using a recovery-only model on a frozen hold clock', () => {
   const cfg = config({ ordinary: model(2), premium: model(3, 3, { autoUse: { balanced: 'recovery' } }) });
   const result = run({
@@ -583,10 +689,10 @@ test('quality at high selects eligible level 3, not unknown; margins clamp at bo
   }
 });
 
-test('equal estimates retain the incumbent in ALL modes, even against higher capability', () => {
+test('equal estimates retain the incumbent in all modes inside the preferred pool', () => {
   for (const mode of ['cost', 'balanced', 'quality']) {
     for (const incumbent of ['a', 'b']) {
-      const { target } = targetFor(config({ a: model(2.5), b: model(3) }), 2, mode, { incumbent: route(incumbent) });
+      const { target } = targetFor(config({ a: model(2.5), b: model(3) }), 1.5, mode, { incumbent: route(incumbent) });
       assert.equal(target.route.model, incumbent, mode);
     }
   }

@@ -193,6 +193,18 @@ test('a shadow proposal never names the model the table just held out, and the t
   );
 });
 
+test('a full window known before dispatch sends balanced to credits and never blames the plan for that failure', async (t) => {
+  const h = await started(t, {
+    routingEngine: 'auto',
+    models: { sonnet: { billing: 'credits', capability: { high: 2 } } },
+  });
+  h.usage(planReadings(['five_hour', 100, 3 * HOUR]));
+  const sent = await failedTurn(h, 't1', { error: 'rate_limit' });
+  assert.equal(sent.model, 'claude-sonnet-5-5');
+  assert.equal(h.preferences.has(HOLDS_PLAN), false);
+  assert.equal(h.loop().held[sent.model]?.kind, 'availability');
+});
+
 test('a full plan window holds the account for the auto engine, and a credits model takes over', async (t) => {
   const glm = {
     id: 'zai-org/GLM-5.3',
@@ -206,8 +218,14 @@ test('a full plan window holds the account for the auto engine, and a credits mo
     imageInput: false,
   };
   const h = await started(t, { routingEngine: 'auto', models: { opus: {}, glm } });
+  // The rejection supplies the full window. If it were known before dispatch,
+  // balanced would already send the request to GLM and its failure must not hold Claude.
+  await h.event('turn.start', { turnId: 't1', text: 'One edit.' });
+  await drain(h.step({ ...step, model: OPUS }));
+  assert.equal(h.requests.at(-1).model, OPUS);
   h.usage(planReadings(['five_hour', 100, 3 * HOUR]));
-  await turn(h, 't1', { error: 'rate_limit' });
+  await h.event('classic.StopFailure', { hook_event_name: 'StopFailure', error: 'rate_limit' });
+  await h.event('turn.complete', { turnId: 't1', isAborted: false });
   assert.deepEqual(h.preferences.get(HOLDS_PLAN), {
     kind: 'window',
     error: 'rate_limit',
