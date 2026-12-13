@@ -72,12 +72,9 @@ Rules that keep the layers apart:
 
 ## Code style
 
-- Biome formats: 2 spaces, single quotes, 120 columns (`biome.json`). Run `npm run format`.
-- ESM `.mjs` with JSDoc types. `tsc` runs with `strictNullChecks` and `noUncheckedIndexedAccess`: no `!`, no `@ts-ignore`, avoid `any`, and model a value that can be missing as missing.
-- Import Node built-ins with the `node:` prefix.
+- ESM `.mjs` with JSDoc types; model a value that can be missing as missing. The format, lint and type rules live in `biome.json` and `tsconfig.json`.
 - A name says what the thing means. A comment says why, not what.
 - No speculative options, flags or compatibility shims. Delete dead code; never comment it out. No `TODO` in place of in-scope work: put deferred ideas in `BACKLOG.md`.
-- `biome-ignore` needs a one-line reason (see `lib/project-routing.mjs`).
 - An error names the setting, never its value. Never log or show a key.
 
 ## Tests
@@ -90,7 +87,6 @@ Rules that keep the layers apart:
 - A bug fix starts with a regression test that fails for the right reason. Run it before the fix and read the failure.
 - Assert what a person sees: the label equals what pressing the button runs. Do not assert styling props.
 - Goldens pin terminal output (`test/fixtures/ui-golden/*.txt`) and routing decisions (`test/fixtures/route-golden.json`). Change them only for an intended UI or routing change: `UPDATE_GOLDEN=1 node --test test/ui-golden.test.mjs test/route-golden.test.mjs`, and name the changed files in the PR.
-- `test/*.test.ts` are engine tests, for what only the engine can refuse. They run under `npm run test:plugin`, not `npm test`.
 
 ## Lessons from review
 
@@ -103,26 +99,20 @@ Rules that keep the layers apart:
 - A workflow agent's own type does not apply: it is always `workflow-subagent` (`lib/subagents.mjs`).
 - `$.store` is one JSON file per plugin: every `get`, `set`, `delete` and `keys` re-reads and parses all of it, and one plugin's store calls run one at a time. A store read in `ui.press`, `ui.render`, `session.start` or `turn.step` holds every other store call behind it, and a 3,000-key store once made `session.start` take 18 s. Keep reads off those paths, read in slices, and never scan every key per turn; `test/hook-store-calls.test.mjs` counts the calls.
 - Model slots (routes, fallbacks, classifier pins, docs and tests) name only the newest model of each family. Replace a superseded model instead of keeping it beside the new one, and prefer another family's newest over an older model of the same family. Model IDs that Claude Code itself sends stay as the engine sends them.
+- Before you delete a `lib/` export or parameter, grep `experiments/` as well. `experiments/mod-router/scripts/trace-eval.mjs` passes `decide()`'s `costs` parameter, and `npm test` runs its tests; removing that parameter once broke two of them.
 
 ## Pull requests
 
 - Branch from `main` (a `git worktree` is fine). One concern per PR; small commits with conventional prefixes (`fix:`, `feat:`, `docs:`, `test:`, `refactor:`) and a body that says why.
 - The pre-push hook runs `npm run verify`; `npm run pr:check` runs the PR rules below before you open the PR.
-- A user-visible change adds a line to `CHANGELOG.md` under `## Unreleased` (create it if absent), in the user's words. The `PR rules` workflow fails a `lib/` or `hooks/` change without a new line there; label the PR `skip-changelog` only when users cannot see the change. Don't bump the version: the same workflow refuses a version change off a `release/*` branch, and the maintainer cuts releases.
+- A user-visible change adds a line to `CHANGELOG.md` under `## Unreleased` (create it if absent), in the user's words; label the PR `skip-changelog` only when users cannot see the change. Don't bump the version: the maintainer cuts releases.
 - Update the docs your change makes stale: [user guide](docs/user-guide.md), [configuration](docs/configuration.md), [architecture](docs/architecture.md).
 - Run `npm run docs:images` only when the terminal UI changed, and commit the changed `docs/*.svg`. Run `npm run docs:desktop-images` only when the graphical UI changed (`lib/ui/graphical/`, `lib/ui/model/`), and commit the changed `docs/images/*.png`; it needs Chrome (`CHROME` names the binary) and ImageMagick to shrink the PNGs.
-- CI runs four jobs, each with annotations on the changed lines: `Lint (biome)`, `Types (tsc)`, `Unit tests (node --test)`, `Plugin (validate and engine tests)`; the `PR rules` workflow adds `PR rules (changelog, version)`. Fork PRs need a maintainer to approve the first run.
-- Never push to `main`. gitleaks in both git hooks refuses secrets, and `test/plugin-root.test.mjs` refuses a root lockfile.
+- `main` takes changes only through a PR, admins included, once the checks of `ci.yml` and `pr-rules.yml` pass; branch protection enforces this, not the git hooks. Fork PRs need a maintainer to approve the first CI run.
 
 ## Releases
 
-The maintainer cuts releases; an agent prepares one only when asked. `scripts/release.mjs` edits local files and prints the outward commands, so each push, merge and tag stays the maintainer's call.
-
-1. Make a worktree on `release/X.Y.Z` from `origin/main` and run `npm run setup` in it.
-2. `npm run release -- prepare X.Y.Z` dates `## Unreleased` in `CHANGELOG.md` and sets the version in `package.json` and `.claude-plugin/plugin.json`. It refuses when another release PR is open: two sessions once released 1.25.1 and 1.26.0 at the same time.
-3. Commit `Release X.Y.Z`, push, and open the PR. Merge it as a merge commit: `gh pr merge <n> -R alexei-led/claude-router --merge`.
-4. `npm run release -- tag X.Y.Z` prints the signed-tag command for the merge commit and the tag push. Push the tag from the release worktree: the pre-push hook needs that worktree's current `tools/`.
-5. `release.yml` checks that the tag is on `main`, matches `package.json` and has a dated `## X.Y.Z (YYYY-MM-DD)` section, then publishes to npm and GitHub. `npm run release -- wait X.Y.Z` waits up to 10 minutes for npm; the run log's early `E404 No match found` is its pre-publish check, not a failure.
+The maintainer cuts releases; an agent prepares one only when asked. `npm run release -- prepare|tag|wait X.Y.Z` (`scripts/release.mjs`) runs in a `release/X.Y.Z` worktree made from `origin/main`. It edits only local files, refuses while another release PR is open, and prints each next step, so every push, merge and tag stays the maintainer's call. Merge the release PR as a merge commit (`gh pr merge <n> -R alexei-led/claude-router --merge`), because `tag` looks for that merge commit. Push the tag from the release worktree: the pre-push hook needs its current `tools/`. `release.yml` checks the tag against `main`, `package.json` and the dated changelog section before it publishes; the early `E404 No match found` in its log is the pre-publish check, not a failure.
 
 Don't merge a content PR into `main` while a release PR from an older `main` is open.
 
