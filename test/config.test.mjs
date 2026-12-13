@@ -591,7 +591,7 @@ test('absent effort and model declarations remain unknown and zero remains decla
 });
 
 const glm = {
-  id: 'glm-5.3[1m]',
+  id: 'glm-5.4[1m]',
   input: 1,
   output: 2,
   cacheRead: 0.1,

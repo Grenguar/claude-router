@@ -53,22 +53,23 @@ test('an unknown provider can configure a complete ladder without inheriting Cla
 });
 
 test('model availability canonicalizes only the known context hint and never grants a different model', () => {
-  assert.equal(isModelAllowed('glm-5.3[1m]', ['glm-5.3'], 'glm-5.3'), true);
-  assert.equal(isModelAllowed('glm-5.2[1m]', ['glm-5.3'], 'glm-5.3'), false);
-  assert.equal(isModelAllowed('glm-5.3-flash[1m]', ['glm-5.3'], 'glm-5.3'), false);
+  assert.equal(isModelAllowed('glm-5.4[1m]', ['glm-5.4'], 'glm-5.4'), true);
+  assert.equal(isModelAllowed('glm-5.2[1m]', ['glm-5.4'], 'glm-5.4'), false);
+  assert.equal(isModelAllowed('glm-5.3-flash[1m]', ['glm-5.4'], 'glm-5.4'), false);
   const config = loadConfig({ provider: 'zai' });
-  assert.equal(modelSpec(config, 'glm-5.3[preview]'), null);
-  assert.equal(modelSpec(config, 'glm-5.3-20261001'), null);
-  assert.equal(isSameModel('glm-5.3', undefined), false);
+  assert.equal(modelSpec(config, 'glm-5.4[preview]'), null);
+  assert.equal(modelSpec(config, 'glm-5.4-20261001'), null);
+  assert.equal(isSameModel('glm-5.4', undefined), false);
 });
 
 test('nested tool-result images prevent switching to a text-only model', async () => {
   const messages = [{ role: 'user', content: [{ type: 'tool_result', content: [{ type: 'image', source: {} }] }] }];
   assert.equal(hasImages(messages), true);
-  const config = loadConfig({ provider: 'zai' });
+  const userFile = { models: { glm: { id: 'text-only', imageInput: false } } };
+  const config = loadConfig({ provider: 'zai', userFile });
   const h = harness();
   h.env.set('CLAUDE_ROUTER_PROVIDER', 'zai');
-  h.files.set('/fixture/team/zai-router.json', '{}');
+  h.files.set('/fixture/team/zai-router.json', JSON.stringify(userFile));
   h.model(config.models.flash.id);
   h.messages(async () => messages);
   await start(h);

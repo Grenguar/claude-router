@@ -624,11 +624,11 @@ test('a failure row for a step sent again keeps and lists the stand-in’s route
     failure: 'calendar',
     scope: 'account',
     held: 'plan',
-    route: 'glm-5.3[1m]@max',
+    route: 'glm-5.4[1m]@max',
   });
   assert.deepEqual(readDecisions({ version: 1, since: T, rows: [row] }).rows, [row]);
   const [line] = decisionLines([row]);
-  assert.match(line ?? '', /failure +no reply {2}calendar held account plan {2}-> glm-5\.3\[1m\]@max$/);
+  assert.match(line ?? '', /failure +no reply {2}calendar held account plan {2}-> glm-5\.4\[1m\]@max$/);
 });
 
 test('a failure row is listed with what it held and never its text', () => {

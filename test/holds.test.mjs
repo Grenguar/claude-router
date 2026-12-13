@@ -11,7 +11,7 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const now = Date.parse('2026-11-19T10:00:00Z');
 const opus = 'claude-opus-5-5';
-const glmId = 'glm-5.3[1m]';
+const glmId = 'glm-5.4[1m]';
 const config = loadConfig({
   userFile: {
     models: {
@@ -64,14 +64,14 @@ test('an account’s row names the models of the account, a model’s row only i
         '5h limit · back 19:00',
         ['Fable 5.2', 'Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5'],
       ],
-      ['model', glmId, 'glm', 'GLM 5.3', 'overloaded ×2 · back 10:10', []],
+      ['model', glmId, 'glm', 'GLM 5.4', 'overloaded ×2 · back 10:10', []],
     ],
   );
 });
 
 test('an account other than the plan is named as configured, and a balance is held until released', () => {
   const [row] = heldRows(config, { accounts: { zai: balance } }, now);
-  assert.deepEqual([row?.name, row?.text, row?.covers], ['zai', 'no balance · until released', ['GLM 5.3']]);
+  assert.deepEqual([row?.name, row?.text, row?.covers], ['zai', 'no balance · until released', ['GLM 5.4']]);
 });
 
 test('a hold that has ended, and no holds at all, give no rows', () => {
@@ -89,7 +89,7 @@ test('the cause names the holder of the model the chain step is for', () => {
   );
   assert.equal(
     heldCause(config, { holds, fallback: { from: 'glm', step: 1, of: 1 } }, now),
-    'GLM 5.3 overloaded ×2 · back 10:10',
+    'GLM 5.4 overloaded ×2 · back 10:10',
   );
 });
 
@@ -177,7 +177,7 @@ test('an account hold with a probe lists the next try, which the band’s cause 
   const probing = { accounts: { zai: calendar }, models: {} };
   assert.equal(
     holdsText(config, probing, now).split('\n')[1],
-    '  zai (account) · calendar: spend limit · back 19:00 · next try 11:00 · holds out GLM 5.3',
+    '  zai (account) · calendar: spend limit · back 19:00 · next try 11:00 · holds out GLM 5.4',
   );
   assert.equal(heldCause(config, { holds: probing, fallback: null }, now), 'zai spend limit · back 19:00');
 });

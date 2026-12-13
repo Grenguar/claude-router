@@ -22,14 +22,14 @@ Two layers:
 The bundled Terminal-Bench snapshot measures `gpt-6.2-sol`, `gpt-6.2-astra` and `gpt-6.1-terra` at `max`
 only. The resulting low-confidence prior covers default, code, debug and ops; other activities use the default
 prior, not a direct activity measurement. Model-level LiveBench scores do not establish effort-level ratings.
-There is no bundled rating for `gpt-6-luna` or for the three models at any other effort.
+There is no bundled rating for `gpt-6.3-astra`, `gpt-6-luna` or for the three measured models at any other effort.
 
-[Refresh the private Artificial Analysis overlay](#refresh-the-overlay) for Luna and for efforts not covered by
+[Refresh the private Artificial Analysis overlay](#refresh-the-overlay) for Astra 6.3, Luna and efforts not covered by
 the bundled snapshot. The importer accepts OpenAI rows with an explicit effort label for Luna, Sol, Astra and
 Terra. Only efforts listed in the profile can use those rows. A benchmark's effort label is not proof that your
 gateway supports it. The OpenAI API docs for
 [Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol) and
-[Astra](https://developers.openai.com/api/docs/models/gpt-6.2-astra) describe the API, not Codex gateway settings.
+[Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) describe the API, not Codex gateway settings.
 
 ## Update flow
 
@@ -82,11 +82,14 @@ npm run evidence:aa -- --days=14
 npm run evidence:aa -- --help
 ```
 
-The script fetches the free language-model list, parses the effort from each display name (`GLM-5.3 (Max)`,
+The script fetches the free language-model list, parses the effort from each display name (`GLM-5.4 (Max)`,
 `Claude Haiku 5.5 (High)`), records every index and the pricing under `scores`, maps the intelligence and
 engineering indices into capability, and atomically rewrites `~/.config/claude-router/evidence.local.mjs` with
 mode 600. Run `/reload-plugins` or start a new session to use the refreshed ratings. The script refuses more than
 ten pages, so a changed API fails loudly instead of spending the daily limit.
+
+GLM-5.4, MiniMax M4 and GPT-6.3 Astra each need their own rows. A refresh cannot invent a missing
+measurement. The older bundled snapshot and earlier probes retain their original model IDs.
 
 ### What the overlay holds
 

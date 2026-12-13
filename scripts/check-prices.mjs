@@ -155,7 +155,7 @@ export function parseKimi(html) {
 export function parseMinimax(markdown) {
   const columns = { input: /^Input/i, output: /^Output/i, cacheRead: /caching Read/i };
   return {
-    'MiniMax-M3.1-Flash[1m]': rowPrices(tableWith(markdown, Object.values(columns)), 'MiniMax-M3.1-Flash', columns),
+    'MiniMax-M4[1m]': rowPrices(tableWith(markdown, Object.values(columns)), 'MiniMax-M4', columns),
   };
 }
 
@@ -163,7 +163,7 @@ export function parseZai(markdown) {
   const columns = { input: /^Input$/i, cacheRead: /^Cached Input$/i, output: /^Output$/i };
   const table = tableWith(markdown, Object.values(columns));
   return {
-    'glm-5.3[1m]': rowPrices(table, 'GLM-5.3', columns),
+    'glm-5.4[1m]': rowPrices(table, 'GLM-5.4', columns),
     'glm-5.3-flash[1m]': rowPrices(table, 'GLM-5.3-Flash', columns),
   };
 }

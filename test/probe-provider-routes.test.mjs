@@ -8,9 +8,18 @@ import { matchesTask, probeCases, run, TASKS, usageUsd } from '../scripts/probe-
 const result = (name) =>
   JSON.parse(readFileSync(new URL(`../experiments/mod-router/results/${name}.json`, import.meta.url), 'utf8'));
 
-test('live microcheck artifacts retain exact answers, costs and all configured mode cells', () => {
+// The captured calls used the previous MiniMax model and prices. Keep the original evidence intact.
+function recordedConfig(provider) {
+  if (provider !== 'minimax') return loadConfig({ provider });
+  return loadConfig({
+    provider,
+    userFile: { models: { flash: { id: 'MiniMax-M3.1-Flash[1m]', input: 0.15, output: 0.6, cacheRead: 0.015 } } },
+  });
+}
+
+test('live microcheck artifacts retain exact answers, costs and all recorded mode cells', () => {
   for (const provider of ['minimax', 'mimo', 'kimi']) {
-    const config = loadConfig({ provider });
+    const config = recordedConfig(provider);
     const report = result(`provider-routes-${provider}`);
     assert.equal(report.provider, provider);
     assert.equal(report.stopped, undefined);
@@ -30,9 +39,9 @@ test('live microcheck artifacts retain exact answers, costs and all configured m
   }
 });
 
-test('native live artifacts prove configured models and effort through successful Read continuations', () => {
+test('native live artifacts prove recorded models and effort through successful Read continuations', () => {
   for (const provider of ['minimax', 'mimo', 'kimi']) {
-    const config = loadConfig({ provider });
+    const config = recordedConfig(provider);
     const report = result(`provider-native-${provider}`);
     assert.equal(report.passed, true);
     assert.equal(report.exitCode, 0);

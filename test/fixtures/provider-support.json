@@ -1,5 +1,5 @@
 {
-  "checked": "2026-10-31",
+  "checked": "2026-12-13",
   "sources": {
     "deepseek": [
       "https://api-docs.deepseek.com/quick_start/pricing",
@@ -8,12 +8,14 @@
     ],
     "zai": [
       "https://docs.z.ai/guides/overview/pricing.md",
-      "https://docs.z.ai/guides/capabilities/thinking.md",
+      "https://docs.z.ai/guides/llm/glm-5.4.md",
+      "https://docs.z.ai/guides/overview/migrate-to-glm-new.md",
       "https://docs.z.ai/devpack/latest-model.md"
     ],
     "minimax": [
-      "https://platform.minimax.io/docs/pricing/overview",
-      "https://platform.minimax.io/docs/api-reference/text-chat-anthropic",
+      "https://platform.minimax.io/docs/guides/pricing-paygo.md",
+      "https://platform.minimax.io/docs/api-reference/text-anthropic-api.md",
+      "https://platform.minimax.io/docs/token-plan/claude-code.md",
       "https://platform.minimax.io/docs/api-reference/text-prompt-caching"
     ],
     "mimo": [
@@ -27,7 +29,7 @@
       "https://platform.kimi.ai/docs/guide/kimi-k3-1-pro-quickstart"
     ]
   },
-  "method": "Live Anthropic Messages calls with synthetic text: six per provider, all HTTP 200. DeepSeek low/high/max; both GLM models low/high/max. No quality or savings measurement. DeepSeek rates below are peak rates; z.ai rates are API list-price equivalents, not plan quota. New profiles checked 2026-10-31: primary documentation plus synthetic HTTP acceptance and per-activity JSON microchecks, not quality rankings. MiMo accepts effort-shaped fields but does not document depth differentiation; efforts is deliberately empty. MiniMax xhigh accepted raw but omitted from preset due client normalization risk.",
+  "method": "GLM-5.4 and MiniMax-M4: official model and Claude Code documentation, not live acceptance. M4 omits xhigh because some Claude Code versions normalize it to high. Other models: 2026-10-31 documentation and synthetic checks. Cache observations below are historical (GLM-5.3 and MiniMax-M3.1-Flash), not measurements of their replacements. MiMo has no documented granular effort.",
   "models": {
     "deepseek-flash": {
       "efforts": [
@@ -45,15 +47,15 @@
       ],
       "imageInput": true
     },
-    "glm-5.3": {
+    "glm-5.4": {
       "efforts": [
         "low",
         "high",
         "max"
       ],
-      "imageInput": false
+      "imageInput": true
     },
-    "MiniMax-M3.1-Flash": {
+    "MiniMax-M4": {
       "efforts": [
         "low",
         "medium",

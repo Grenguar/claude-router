@@ -135,7 +135,7 @@ test('subagents alone compare with Claude Code’s picks, before any main reply'
 
 test('an effort-only profile shows its effort mix instead of a saving', () => {
   const minimax = loadConfig({ provider: 'minimax' });
-  const route = (effort) => `MiniMax-M3.1-Flash@${effort}`;
+  const route = (effort) => `MiniMax-M4@${effort}`;
   const summary = summaryOf([entry(SAVED, route('low')), entry(SAVED, route('high')), entry(SAVED, route('low'))]);
   const cost = periodCost(minimax, { summary, agents: null });
   assert.equal(cost.effortOnly, true);

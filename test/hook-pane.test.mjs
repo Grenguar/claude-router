@@ -444,7 +444,7 @@ test('the deadline saves at once for the active classifier and its built-in valu
   await press(h, 'classifier-clef');
   await press(h, 'timeoutMs', '1500');
   assert.deepEqual(projectPatch(h), { classifier: 'clef', classifiers: { clef: { timeoutMs: 1500 } } });
-  assert.match(h.view().notice, /^Saved: Clef deadline 3000 → 1500 ms\./);
+  assert.match(h.view().notice, /^Saved: Clef 2 deadline 3000 → 1500 ms\./);
   await press(h, 'timeoutMs', '3000');
   assert.deepEqual(projectPatch(h), { classifier: 'clef', classifiers: { clef: { timeoutMs: 3000 } } });
 });
@@ -479,8 +479,8 @@ test('a switch clears the previous classifier readings, so no label claims them'
     assert.equal(h.view()[field], null, field);
   await press(h, 'tab-now');
   const pane = await h.render();
-  assert.ok(texts(pane).some((line) => /^Clef ready/.test(line)));
-  assert.ok(!texts(pane).some((line) => /Clef gave/.test(line)));
+  assert.ok(texts(pane).some((line) => /^Clef 2 ready/.test(line)));
+  assert.ok(!texts(pane).some((line) => /Clef 2 gave/.test(line)));
   const pin = controls(pane).find((c) => c.key === 'pin');
   assert.deepEqual(
     pin.options.map((o) => o.label),

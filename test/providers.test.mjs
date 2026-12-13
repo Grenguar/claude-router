@@ -11,7 +11,7 @@ import { compareReply } from '../lib/savings.mjs';
 import { passReason, typeRoute } from '../lib/subagents.mjs';
 import { drain, harness, press, projectPatch, start, step, texts } from './harness.mjs';
 
-test('provider models match sourced modalities and live-accepted efforts', () => {
+test('provider models match the documented modality and effort fixture', () => {
   const fixture = JSON.parse(readFileSync(new URL('./fixtures/provider-support.json', import.meta.url), 'utf8'));
   assert.match(fixture.checked, /^\d{4}-\d{2}-\d{2}$/);
   for (const provider of ['deepseek', 'zai', 'minimax', 'mimo', 'kimi'])
@@ -61,8 +61,8 @@ test('capability rank, not a price increase, orders models that declare strength
 
 test('context suffix is not another served model, but real versions remain distinct', () => {
   assert.equal(isSameModel('deepseek-flash[1m]', 'deepseek-flash'), true);
-  assert.equal(isSameModel('glm-5.3', 'glm-5.3[1m]'), true);
-  assert.equal(isSameModel('glm-5.3', 'glm-5.2'), false);
+  assert.equal(isSameModel('glm-5.4', 'glm-5.4[1m]'), true);
+  assert.equal(isSameModel('glm-5.4', 'glm-5.2'), false);
 });
 
 // Wednesday 02:00 UTC: DeepSeek's peak hours, at its list prices.

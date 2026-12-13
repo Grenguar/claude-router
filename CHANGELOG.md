@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The direct MiniMax preset now uses MiniMax M4 on all tiers and subagents. It costs more than M3.1 Flash: $0.80 input and $3.10 output per million tokens. The direct z.ai flagship is now GLM-5.4 with image input; the Flash slot stays on GLM-5.3-Flash. Update your Claude Code launch IDs to match the [provider defaults](docs/providers.md#model-ids).
+- The Cloudflare `clef` selector now uses Clef 2. Jev remains the default classifier. Historical Clef probe results do not apply to Clef 2.
+- Private evidence refreshes can recognize GLM-5.4, MiniMax M4 and GPT-6.3 Astra. Ratings from earlier versions do not carry over.
+
 ## 1.37.1 (2026-12-13)
 
 For contributors and coding agents; the router itself does not change.

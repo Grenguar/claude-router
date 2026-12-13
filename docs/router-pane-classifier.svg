@@ -44,10 +44,10 @@
 <rect x="601.2" y="115" width="78.0" height="18" rx="4" fill="#2e3340"/>
 <text x="601.2" y="129" fill="#d0d0d0" xml:space="preserve">[ Set up ]</text>
 <rect x="24.0" y="134" width="156.0" height="18" rx="4" fill="#2e3340"/>
-<text x="24.0" y="148" fill="#d0d0d0" xml:space="preserve">[ ○ Clef           ]</text>
+<text x="24.0" y="148" fill="#d0d0d0" xml:space="preserve">[ ○ Clef 2         ]</text>
 <text x="187.8" y="148" fill="#7c7c7c" xml:space="preserve">api.cloudflare.com</text>
-<text x="351.6" y="148" fill="#d0d0d0" xml:space="preserve">69/70</text>
-<text x="414.0" y="148" fill="#d0d0d0" xml:space="preserve">883 ms</text>
+<text x="351.6" y="148" fill="#7c7c7c" xml:space="preserve">—</text>
+<text x="414.0" y="148" fill="#7c7c7c" xml:space="preserve">—</text>
 <text x="492.0" y="148" fill="#87d787" xml:space="preserve">● ready</text>
 <rect x="24.0" y="153" width="156.0" height="18" rx="4" fill="#87afff"/>
 <text x="24.0" y="167" fill="#0d1016" font-weight="700" xml:space="preserve">[ ◉ Clef Flash     ]</text>
@@ -141,7 +141,7 @@
 <text x="289.2" y="566" fill="#7c7c7c" xml:space="preserve">  0 of 7 cheaper moves · too few to judge</text>
 <text x="24.0" y="585" fill="#d0d0d0" xml:space="preserve">Misses</text>
 <text x="172.2" y="585" fill="#d0d0d0" xml:space="preserve">code → read ×4 · ops → code ×1</text>
-<text x="24.0" y="623" fill="#87d787" xml:space="preserve">Saved: classifier Clef → Clef Flash. Applies from the next turn.  </text>
-<rect x="538.8" y="609" width="62.4" height="18" rx="4" fill="#2e3340"/>
-<text x="538.8" y="623" fill="#d0d0d0" xml:space="preserve">[ Undo ]</text>
+<text x="24.0" y="623" fill="#87d787" xml:space="preserve">Saved: classifier Clef 2 → Clef Flash. Applies from the next turn.  </text>
+<rect x="554.4" y="609" width="62.4" height="18" rx="4" fill="#2e3340"/>
+<text x="554.4" y="623" fill="#d0d0d0" xml:space="preserve">[ Undo ]</text>
 </svg>

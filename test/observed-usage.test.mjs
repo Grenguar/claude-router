@@ -26,8 +26,8 @@ const entry = (overrides = {}) =>
     mode: 'cost',
     activity: 'code',
     tier: 'low',
-    route: 'MiniMax-M3.1-Flash@low',
-    yours: 'MiniMax-M3.1-Flash',
+    route: 'MiniMax-M4@low',
+    yours: 'MiniMax-M4',
     reply: null,
     observedUsd: 0.002,
     replies: {},
@@ -209,14 +209,11 @@ test('native hook records provider cost with no comparison and keeps it after tu
   const h = harness();
   h.env.set('CLAUDE_ROUTER_PROVIDER', 'minimax');
   h.files.set('/fixture/team/minimax-router.json', '{}');
-  h.model('MiniMax-M3.1-Flash[1m]');
+  h.model('MiniMax-M4[1m]');
   await start(h);
   await h.event('command.run', { command: 'router', args: 'pin high' });
   await drain(
-    h.step(
-      { ...step, model: 'MiniMax-M3.1-Flash[1m]', effort: 'high' },
-      { usage: { ...USAGE, model: 'MiniMax-M3.1-Flash' } },
-    ),
+    h.step({ ...step, model: 'MiniMax-M4[1m]', effort: 'high' }, { usage: { ...USAGE, model: 'MiniMax-M4' } }),
   );
   assert.equal(summarize(withReplies(emptyUsage(), h.view().usageLive), ALL).observed.replies, 1);
   await h.event('turn.complete', { turnId: 't1' });

@@ -336,7 +336,7 @@ test('a row too long for Release beside it puts the button on its own line', () 
     userFile: {
       models: {
         glm: {
-          id: 'glm-5.3[1m]',
+          id: 'glm-5.4[1m]',
           input: 1,
           output: 2,
           cacheRead: 0.1,
@@ -355,7 +355,7 @@ test('a row too long for Release beside it puts the button on its own line', () 
   );
   assert.deepEqual(block(all, 'HELD OUT').slice(1, 5), [
     '  zai-team-production  no balance · until released',
-    '    covers GLM 5.3',
+    '    covers GLM 5.4',
     '    [ Release ]',
     '  chains: router.json → fallbacks · /router holds',
   ]);

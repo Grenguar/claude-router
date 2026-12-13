@@ -68,7 +68,7 @@ test('a small-window model is measured against its own window, not the native se
 
 test('a model no route runs, such as a fallback stand-in, is measured against its own window', () => {
   const glm = {
-    id: 'glm-5.3',
+    id: 'glm-5.4',
     input: 1,
     output: 4,
     cacheRead: 0.2,
@@ -80,7 +80,7 @@ test('a model no route runs, such as a fallback stand-in, is measured against it
   const config = loadConfig({ userFile: { models: { glm }, fallbacks: { opus: ['glm'] } } });
   const metrics = usageMetrics(
     config,
-    { actualModel: 'glm-5.3', contextTokens: 100_000, inputTokens: 100_000, cacheRead: 50_000 },
+    { actualModel: 'glm-5.4', contextTokens: 100_000, inputTokens: 100_000, cacheRead: 50_000 },
     { context: { window: 1_000_000, tokens: 100_000 } },
   );
   assert.equal(metrics.window, 200_000);
@@ -156,11 +156,11 @@ test('a classifier status names the classifier and the setting it lacks', () => 
   const clef = loadConfig({ userFile: { classifier: 'clef' } });
   for (const [config, error, expected] of [
     [DEFAULTS, 'missing-key', 'Jev: no API key'],
-    [clef, 'missing-key', 'Clef: no API token'],
-    [clef, 'missing-account', 'Clef: no account ID'],
-    [clef, 'timeout', 'Clef timed out'],
-    [clef, 'auth', 'Clef rejected the key'],
-    [clef, 'something-new', 'Clef something-new'],
+    [clef, 'missing-key', 'Clef 2: no API token'],
+    [clef, 'missing-account', 'Clef 2: no account ID'],
+    [clef, 'timeout', 'Clef 2 timed out'],
+    [clef, 'auth', 'Clef 2 rejected the key'],
+    [clef, 'something-new', 'Clef 2 something-new'],
   ])
     assert.equal(classifierStatus(config, error), expected);
   assert.equal(missingText(clef, 'jev', 'missing-key'), 'no API key');
@@ -371,9 +371,9 @@ test('modelName reads Claude and provider ids as names, without the context suff
     ['claude-opus-5-5', 'Opus 5.5'],
     ['claude-haiku-5-5-20261001', 'Haiku 5.5'],
     ['deepseek-flash[1m]', 'DeepSeek Flash'],
-    ['glm-5.3[1m]', 'GLM 5.3'],
+    ['glm-5.4[1m]', 'GLM 5.4'],
     ['glm-5.3-flash[1m]', 'GLM 5.3 Flash'],
-    ['MiniMax-M3.1-Flash[1m]', 'MiniMax M3.1 Flash'],
+    ['MiniMax-M4[1m]', 'MiniMax M4'],
     ['mimo-v2.6-pro[1m]', 'MiMo V2.6 Pro'],
     ['kimi-k3.1-pro[1m]', 'Kimi K3.1 Pro'],
     [null, 'no response yet'],

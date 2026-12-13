@@ -69,7 +69,8 @@ test('a classifier with no key option reads its endpoint without a key', async (
 
 test('credentials fill endpoint settings and report what is missing, key first', async () => {
   const { jev, clef } = DEFAULTS.classifiers;
-  const cloudflare = (account) => `https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/@cf/cloudflare/clef`;
+  const cloudflare = (account) =>
+    `https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/@cf/cloudflare/clef-2`;
   for (const [name, entry, settings, expected] of [
     ['Jev with its key', jev, { typesafe_api_key: 'k' }, { apiKey: 'k', endpoint: jev.endpoint, missing: null }],
     [

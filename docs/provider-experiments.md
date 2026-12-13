@@ -1,13 +1,14 @@
 # MiniMax, MiMo and Kimi evidence
 
-Checked 2026-10-31. The [default routes](providers.md#built-in-defaults) are conservative starting policies,
+These are historical checks from 2026-10-31. The MiniMax results are for M3.1 Flash, **not M4**.
+For the current preset see [provider defaults](providers.md#model-ids). The [default routes](providers.md#built-in-defaults) are conservative starting policies,
 not an optimal activity matrix or measured savings. These execution providers are separate from the classifier.
 
 ## Contracts and selection
 
 | Provider | Selected model(s) | Documented controls used | Why |
 | --- | --- | --- | --- |
-| MiniMax | MiniMax-M3.1-Flash | low, medium, high, max | Current effort-capable model; cheaper than M3. M3 ignores effort. |
+| MiniMax | MiniMax-M3.1-Flash | low, medium, high, max | Effort-capable model at the time; cheaper than M3. M3 ignores effort. |
 | MiMo | MiMo-V2.6-Flash / Pro | No routed effort | Flash for volume, Pro for harder work. Anthropic docs establish binary thinking, not depth levels. |
 | Kimi | Kimi-K3.1-Pro | low, high, max | Cheaper successor to K3; one model avoids mixing preserved-thinking histories. |
 
@@ -17,7 +18,7 @@ Kimi K2.7 is not used as a cheap tier: its lifecycle notice closes access for ne
 and plans retirement by the end of December 2026. Existing K3 users must start a fresh conversation to migrate to K3.1.
 
 The local model-cards catalog was an initial reference: MiniMax M3 verified 2026-07-14 and Kimi K3/K2.7
-verified 2026-09-13. It has no M3.1 Flash, K3.1 or MiMo record. Current official endpoint docs supersede
+verified 2026-09-13. At the time it had no M3.1 Flash, K3.1 or MiMo record. Current official endpoint docs supersede
 older catalog controls and K2 context claims.
 
 ### Primary sources

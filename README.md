@@ -79,7 +79,7 @@ Savings and answer quality are not measured; costs shown are list-price estimate
 | Classifier                                            | Credential                          | Prompt text goes to   |
 | ----------------------------------------------------- | ----------------------------------- | --------------------- |
 | Jev, the default ([typesafe.ai](https://typesafe.ai)) | Jev API key                         | typesafe.ai           |
-| Clef, Clef Flash, Clef Omni                           | Cloudflare API token and account ID | Cloudflare            |
+| Clef 2, Clef Flash, Clef Omni                         | Cloudflare API token and account ID | Cloudflare            |
 | OpenAI, `gpt-6-luna`                                  | OpenAI API key                      | OpenAI                |
 | Valar Joey, Valar Elephant                           | Valar API key with Decisions access | api.valarhq.ai        |
 | Ollama                                                | None by default                     | This machine by default |

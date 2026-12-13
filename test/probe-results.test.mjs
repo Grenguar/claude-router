@@ -84,7 +84,13 @@ test('a classifier shows its probe only for the model that was probed', () => {
       'jev',
       'activity probe 70/70 · p95 299 ms · Oct 10',
     ],
-    ['a run before midnight UTC', DEFAULTS, 'clef', 'activity probe 69/70 · p95 883 ms · Oct 9'],
+    ['Clef 2 has no legacy probe', DEFAULTS, 'clef', null],
+    [
+      'a run before midnight UTC',
+      loadConfig({ userFile: { classifiers: { clef: { model: 'clef' } } } }),
+      'clef',
+      'activity probe 69/70 · p95 883 ms · Oct 9',
+    ],
     ['another model', other, 'ollama', null],
     [
       'no probe',
