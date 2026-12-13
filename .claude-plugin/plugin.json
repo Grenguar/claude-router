@@ -19,13 +19,13 @@
     },
     "cloudflare_api_token": {
       "type": "string",
-      "title": "Cloudflare API token (Clef, Clef Flash, Clef Omni)",
-      "description": "Workers AI token for the Clef, Clef Flash and Clef Omni classifiers. Scope it to Workers AI only.",
+      "title": "Cloudflare API token (Clef 2, Clef Flash, Clef Omni)",
+      "description": "Workers AI token for the Clef 2, Clef Flash and Clef Omni classifiers. Scope it to Workers AI only.",
       "sensitive": true
     },
     "cloudflare_account_id": {
       "type": "string",
-      "title": "Cloudflare account ID (Clef, Clef Flash, Clef Omni)",
+      "title": "Cloudflare account ID (Clef 2, Clef Flash, Clef Omni)",
       "description": "The Cloudflare account that runs Workers AI. Not a secret."
     },
     "openai_api_key": {

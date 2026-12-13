@@ -42,7 +42,7 @@ Box flexDirection="column"
       Text
         "  "
       Text weight="semibold"
-        "GLM 5.3 · max"
+        "GLM 5.4 · max"
       Box
         Text
           "   "
@@ -56,7 +56,7 @@ Box flexDirection="column"
       Text dimColor=true
         "   Jev 88% ≥ 82% · switch ≈ $0.48"
     Text dimColor=true
-      "  pin next turn to a tier · now GLM 5.3 · max"
+      "  pin next turn to a tier · now GLM 5.4 · max"
     Box
       Text
         "    "
@@ -81,12 +81,12 @@ Box flexDirection="column"
       "    covers Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5"
     Box
       Text weight="semibold"
-        "  GLM 5.3"
+        "  GLM 5.4"
       Text dimColor=true
         "  overloaded ×2 · back 16:10"
       Text
         "  "
-      Button key="release-model-glm-5.3[1m]" label="Release"
+      Button key="release-model-glm-5.4[1m]" label="Release"
     Text dimColor=true
       "  chains: router.json → fallbacks · /router holds"
   Box borderColor="subtle" borderStyle="single" flexDirection="column" paddingX=1

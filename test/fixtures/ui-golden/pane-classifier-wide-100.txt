@@ -65,16 +65,16 @@ Box flexDirection="column"
       "● ready"
   Box
     Box flexShrink=0 width=21
-      Button key="classifier-clef" label="○ Clef          " variant="secondary"
+      Button key="classifier-clef" label="○ Clef 2        " variant="secondary"
     Box flexShrink=0 width=21
       Text dimColor=true
         "api.cloudflare.com"
     Box flexShrink=0 width=8
-      Text
-        "69/70"
+      Text dimColor=true
+        "—"
     Box flexShrink=0 width=10
-      Text
-        "883 ms"
+      Text dimColor=true
+        "—"
     Text color="success"
       "● ready"
   Box

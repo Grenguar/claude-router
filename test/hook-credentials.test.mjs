@@ -111,7 +111,8 @@ test('every classifier option has both environment fallbacks', async () => {
   assert.equal(h.view().credentials.jev, 'missing-key');
 });
 
-for (const [id, label] of [
+for (const [id, label, model = id] of [
+  ['clef', 'Clef 2', 'clef-2'],
   ['clef-flash', 'Clef Flash'],
   ['clef-omni', 'Clef Omni'],
 ]) {
@@ -126,9 +127,9 @@ for (const [id, label] of [
     await start(h);
     await drain(h.step(step));
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].url, `https://api.cloudflare.com/client/v4/accounts/acct-1/ai/run/@cf/cloudflare/${id}`);
+    assert.equal(calls[0].url, `https://api.cloudflare.com/client/v4/accounts/acct-1/ai/run/@cf/cloudflare/${model}`);
     assert.equal(calls[0].init.headers.authorization, 'Bearer synthetic-token');
-    assert.equal(JSON.parse(calls[0].init.body).model, id);
+    assert.equal(JSON.parse(calls[0].init.body).model, model);
     assert.equal(h.view().error, null);
     assert.equal(h.view().adviceChoice, 'micro');
     assert.ok(texts(await h.render()).some((line) => line.startsWith(`${label} ready`)));
@@ -208,14 +209,14 @@ test('a missing account warns in the band and the pane and offers the key dialog
   await drain(h.step(step));
   assert.equal(h.view().error, 'missing-account');
   const view = await band(h);
-  assert.match(view.line, /^⚠ Clef: no account ID .*▂▄▆█ Haiku 5\.5 · high {3}= no advice/);
+  assert.match(view.line, /^⚠ Clef 2: no account ID .*▂▄▆█ Haiku 5\.5 · high {3}= no advice/);
   await view.controls.find((node) => node.key === 'band-key').onPress();
   assert.equal(h.commandCalls(), 1);
   // The pane says it once, under the tab row; the header points there.
   const pane = texts(await h.render());
-  assert.ok(pane.includes('  Clef: no account ID, keeping the model  '));
+  assert.ok(pane.includes('  Clef 2: no account ID, keeping the model  '));
   assert.ok(pane.includes('see below'));
-  assert.ok(!pane.includes('Clef: no account ID'));
+  assert.ok(!pane.includes('Clef 2: no account ID'));
 });
 
 test('a classifier without credentials names the missing setting and offers Set up on its own row', async () => {

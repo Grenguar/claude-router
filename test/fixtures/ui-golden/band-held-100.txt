@@ -11,7 +11,7 @@ Box flexDirection="column" key="router-band"
     Text
       " "
     Text weight="semibold"
-      "GLM 5.3"
+      "GLM 5.4"
     Text
       " · max"
     Text color="warning"

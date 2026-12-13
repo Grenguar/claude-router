@@ -172,7 +172,7 @@ Box flexDirection="column"
         Text dimColor=true
           " · every turn"
     Box flexShrink=0 width=14
-      Select key="route-micro-model" options=[{"value":"flash","label":"GLM 5.3 Flash"},{"value":"glm","label":"GLM 5.3"}] value="flash"
+      Select key="route-micro-model" options=[{"value":"flash","label":"GLM 5.3 Flash"},{"value":"glm","label":"GLM 5.4"}] value="flash"
     Box flexShrink=0 width=12
       Select key="route-micro-effort" options=[{"value":"session","label":"inherit"},{"value":"low","label":"low"},{"value":"high","label":"high"},{"value":"max","label":"max"}] value="low"
     Box flexShrink=0 width=2
