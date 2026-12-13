@@ -1,10 +1,25 @@
 # Changelog
 
-## Unreleased
+## 1.38.0 (2026-12-13)
 
-- The direct MiniMax preset now uses MiniMax M4 on all tiers and subagents. It costs more than M3.1 Flash: $0.80 input and $3.10 output per million tokens. The direct z.ai flagship is now GLM-5.4 with image input; the Flash slot stays on GLM-5.3-Flash. Update your Claude Code launch IDs to match the [provider defaults](docs/providers.md#model-ids).
-- The Cloudflare `clef` selector now uses Clef 2. Jev remains the default classifier. Historical Clef probe results do not apply to Clef 2.
-- Private evidence refreshes can recognize GLM-5.4, MiniMax M4 and GPT-6.3 Astra. Ratings from earlier versions do not carry over.
+### Summary
+
+The direct MiniMax and z.ai presets and the standard Cloudflare classifier now use newer models. Jev remains the default classifier.
+
+### Changes
+
+- MiniMax runs `MiniMax-M4[1m]` on every default tier and subagent. The existing `flash` alias is unchanged. List prices rise from $0.15 to $0.80 for input and from $0.60 to $3.10 for output per million tokens.
+- Direct z.ai uses `glm-5.4[1m]` for the flagship and accepts images there. The Flash route stays on `glm-5.3-flash[1m]`.
+- The saved `clef` choice uses Clef 2. The original Clef's probe results no longer appear on that row.
+- Private evidence imports recognize GPT-6.3 Astra, MiniMax M4 and GLM-5.4 without copying older ratings.
+
+### Upgrade
+
+Check [provider access and model IDs](https://github.com/alexei-led/claude-router/blob/v1.38.0/docs/providers.md#model-ids) before upgrading. Match Claude Code's launch model to the new preset and restart. A model outside the profile can leave routing off. Check custom prices and classifier endpoint overrides. Custom proxy catalogs are unchanged.
+
+For Auto, [refresh private evidence](https://github.com/alexei-led/claude-router/blob/v1.38.0/docs/evidence.md#refresh-the-overlay) if you use it. Unrated models can lose to rated alternatives.
+
+[Compare v1.37.1 to v1.38.0](https://github.com/alexei-led/claude-router/compare/v1.37.1...v1.38.0)
 
 ## 1.37.1 (2026-12-13)
 
