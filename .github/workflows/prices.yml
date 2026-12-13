@@ -117,7 +117,7 @@ jobs:
             # shellcheck disable=SC2016 # backticks are Markdown, not command substitution
             {
               printf '\n## Tests failed\n\n'
-              printf 'Golden dollar estimates may need regenerating with `GOLDEN_WRITE=1 npm test`. Last lines of the log:\n\n'
+              printf 'Golden dollar estimates may need regenerating with `UPDATE_GOLDEN=1 npm test`. Last lines of the log:\n\n'
               printf '```\n'
               cat "$RUNNER_TEMP/prices/test-tail.log"
               printf '```\n'
