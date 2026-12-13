@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.37.1 (2026-12-13)
 
 For contributors and coding agents; the router itself does not change.
 
