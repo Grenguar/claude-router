@@ -30,8 +30,8 @@ numeric values on this router's demand scale.
 | Sonnet 5.5 / `anthropic-claude-sonnet-5-5` | [Prompting guide](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-5): well-specified agentic coding at medium does not establish all medium-tier work. |
 | Haiku 5.5 / `anthropic-claude-haiku-5-5` | [Prompting guide](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-haiku-5-5): simple work at low does not calibrate reliability to micro demand. |
 | DeepSeek Flash / `deepseek-deepseek-v4.1-flash-1017` | [Provider evaluation](evaluation.md#provider-profiles): earlier benchmark results do not establish the hosted snapshot's per-effort adequacy. |
-| GLM-5.3 / `zai-glm-5.3`; GLM-5.3-Flash / `zai-glm-5.3-flash` | [Provider evaluation](evaluation.md#provider-profiles): max-effort results do not establish low/high performance or tier adequacy. |
-| MiniMax M3.1 Flash / `minimax-minimax-m3.1-flash`; Kimi K3.1 Pro / `moonshot-kimi-k3.1-pro` | [Provider experiments](provider-experiments.md): small synthetic checks do not calibrate repository tasks per effort. |
+| GLM-5.4 / `zai-glm-5.4`; GLM-5.3-Flash / `zai-glm-5.3-flash` | [Provider evaluation](evaluation.md#provider-profiles): max-effort results do not establish low/high performance or tier adequacy. |
+| MiniMax M4 / `minimax-minimax-m4`; Kimi K3.1 Pro / `moonshot-kimi-k3.1-pro` | [Provider experiments](provider-experiments.md): small synthetic checks do not calibrate repository tasks per effort. |
 | MiMo V2.6 Flash and Pro / no model-card record | [Provider experiments](provider-experiments.md): no granular effort setting; small synthetic checks do not establish demand-tier adequacy. |
 
 The private [evidence overlay](evidence.md#artificial-analysis-overlay) also carries cost data. For each configured
@@ -130,8 +130,8 @@ The directory is `CLAUDE_CONFIG_DIR` when set, otherwise `~/.claude`.
 | --- | --- | --- |
 | Unset, empty, or `anthropic` | `router.json` | Haiku 5.5, Sonnet 5.5, Opus 5.5, and Fable 5.2, which no default route runs |
 | `deepseek` | `deepseek-router.json` | DeepSeek Flash |
-| `zai` | `zai-router.json` | GLM-5.3-Flash, GLM-5.3 |
-| `minimax` | `minimax-router.json` | MiniMax-M3.1-Flash |
+| `zai` | `zai-router.json` | GLM-5.3-Flash, GLM-5.4 |
+| `minimax` | `minimax-router.json` | MiniMax-M4 |
 | `mimo` | `mimo-router.json` | MiMo-V2.6-Flash, MiMo-V2.6-Pro |
 | `kimi` | `kimi-router.json` | Kimi-K3.1-Pro |
 | `model-proxy` | `model-proxy-router.json` | None. Supply an explicit mixed-provider profile. |
@@ -168,7 +168,7 @@ A file containing `{}` is enough. MiniMax, MiMo and Kimi require Router 1.19.0 o
 
 ```sh
 # First create the selected profile file containing {}, then launch on a configured model:
-CLAUDE_ROUTER_PROVIDER=minimax claude --model 'MiniMax-M3.1-Flash[1m]'
+CLAUDE_ROUTER_PROVIDER=minimax claude --model 'MiniMax-M4[1m]'
 CLAUDE_ROUTER_PROVIDER=mimo claude --model 'mimo-v2.6-flash[1m]'
 CLAUDE_ROUTER_PROVIDER=kimi claude --model 'kimi-k3.1-pro[1m]'
 ```
@@ -197,13 +197,21 @@ Cross-provider history is a caveat for every other chain too. Claude Code resend
 | Anthropic | `fable` | `claude-fable-5-2` |
 | DeepSeek | `flash` | `deepseek-flash[1m]` |
 | z.ai | `flash` | `glm-5.3-flash[1m]` |
-| z.ai | `glm` | `glm-5.3[1m]` |
-| MiniMax | `flash` | `MiniMax-M3.1-Flash[1m]` |
+| z.ai | `glm` | `glm-5.4[1m]` |
+| MiniMax | `flash` | `MiniMax-M4[1m]` |
 | MiMo | `flash` | `mimo-v2.6-flash[1m]` |
 | MiMo | `pro` | `mimo-v2.6-pro[1m]` |
 | Kimi | `k3` | `kimi-k3.1-pro[1m]` |
 
 `[1m]` is a Claude Code context hint, not a different served model.
+MiniMax retains the alias `flash` so existing routes resolve, but it now runs M4 on every default tier and
+subagent. Check [MiniMax pricing](https://platform.minimax.io/docs/guides/pricing-paygo) before switching.
+Set the [MiniMax Claude Code slots](https://platform.minimax.io/docs/token-plan/claude-code) to
+`MiniMax-M4[1m]`. For [direct z.ai](https://docs.z.ai/devpack/latest-model), use `glm-5.4[1m]` for
+the flagship and `glm-5.3-flash[1m]` for Flash. Custom proxy catalogs are independent: check that the
+gateway offers an ID before adding it. Refresh [private evidence](evidence.md#refresh-the-overlay) for
+Auto; until a new model has ratings, a rated alternative can win even on difficult tasks.
+
 Changing Claude Code's model-slot environment variables does not update this catalog.
 If you use different models, update their IDs and metadata in the selected router file.
 
@@ -240,9 +248,9 @@ With activity routing on, these cells replace the base route. Other cells keep t
 | MiMo | `ops`, `explore`, `docs` | `medium` | flash · none |
 | Kimi | `code`, `debug`, `plan`, `review` | `medium` | k3 · max |
 
-GLM-5.3 is text-only. Image-bearing history excludes it when the router can select a compatible route.
-The default models all have a context window of at least 1M tokens.
-The four new model entries support image input at the provider; native image and near-limit context paths have not been tested.
+Both z.ai models accept images. [GLM-5.4](https://docs.z.ai/guides/llm/glm-5.4) and
+[MiniMax M4](https://platform.minimax.io/docs/api-reference/text-anthropic-api) support 1M context and
+always-on thinking. Do not disable thinking. Native image and near-limit requests remain unverified.
 
 Subagent routing is on for built-in profiles, and every built-in profile classifies workflow agents like `general-purpose`:
 
@@ -592,7 +600,7 @@ Set the [cache policy](configuration.md#provider-cache-behavior) to match the pr
 
 A Codex-backed gateway can use a custom provider name such as `codex-personal` and a matching
 `codex-personal-router.json`, following the complete profile above. Set the model IDs to those exposed by your
-gateway: `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, or `gpt-6-luna`. Configure the endpoint and
+gateway: `gpt-6.2-sol`, `gpt-6.3-astra`, `gpt-6.1-terra`, or `gpt-6-luna`. Configure the endpoint and
 authentication in the gateway, not in the router. The router does not start the gateway. Set the supported efforts,
 context windows, billing and prices from your actual gateway and plan; do not copy example values as facts.
 

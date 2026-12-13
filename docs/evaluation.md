@@ -306,7 +306,9 @@ authentication mechanism, live auto wiring or cutover is implemented here.
 The model and effort choices use official [DeepSeek controls](https://api-docs.deepseek.com/guides/thinking_mode), [z.ai controls](https://docs.z.ai/guides/capabilities/thinking.md), and [Coding Plan mappings](https://docs.z.ai/devpack/latest-model.md).
 The model-cards knowledgebase supplied model-specific controls and prompting constraints.
 
-Artificial Analysis profiles informed activity choices:
+The following Artificial Analysis profiles informed earlier activity choices. They do not measure
+GLM-5.4 or MiniMax M4. Those presets use [z.ai's migration guide](https://docs.z.ai/guides/overview/migrate-to-glm-new)
+and [MiniMax's Anthropic API reference](https://platform.minimax.io/docs/api-reference/text-anthropic-api).
 
 - [GLM-5.3](https://artificialanalysis.ai/models/glm-5-3)
 - [GLM-5.3-Flash](https://artificialanalysis.ai/models/glm-5-3-flash)
@@ -316,14 +318,14 @@ Terminal engineering and SRE results differ. Neither GLM model leads every activ
 Measured max-effort results do not establish low/high performance or an optimal routing matrix.
 The original DeepSeek benchmark profile does not establish the quality of its newer hosted 1017 snapshot.
 
-MiniMax, MiMo and Kimi have [separate sourced research and live checks](provider-experiments.md), including
+MiniMax M3.1 Flash, MiMo and Kimi have [separate sourced research and live checks](provider-experiments.md), including
 all activity/mode routes, retained output-format failures and native streaming tool continuations.
 Those small synthetic checks do not establish repository-quality rankings or optimal efforts.
 
 ### Compatibility checks
 
 On 2026-10-28, six synthetic live requests per provider returned HTTP 200.
-The requests covered `low`, `high`, and `max` on DeepSeek Flash and both GLM models.
+The requests covered `low`, `high`, and `max` on DeepSeek Flash, GLM-5.3 and GLM-5.3-Flash.
 DeepSeek reported 2,688 cache-read tokens on repeated requests. z.ai reported zero hits in that sample.
 
 These checks establish accepted request and usage-counter shapes.
