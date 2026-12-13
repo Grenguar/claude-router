@@ -380,6 +380,21 @@ test('incremental export merges longer/newer sessions and reprojects untrusted e
   );
 });
 
+test('a newer short export cannot erase a longer compatible prefix in either order', () => {
+  const longer = appendTrace(initial(), [event()], NOW + 1);
+  const shorter = { ...initial(), updatedAt: NOW + 5 };
+  const merge = (a, b) =>
+    mergeTraceExport(null, [
+      [key('one'), a],
+      [key('one'), b],
+    ]).sessions[key('one')];
+  const merged = merge(longer, shorter);
+  assert.equal(merged.events.length, longer.events.length);
+  assert.equal(merged.updatedAt, shorter.updatedAt);
+  assert.deepEqual(merge(shorter, longer), merged);
+  assert.deepEqual(merge(merged, shorter), merged);
+});
+
 test('export never erases known taint/cap counts and marks divergent prefixes', () => {
   const cleanLong = appendTrace(initial(), [event()], NOW + 1);
   const taintedShort = appendTrace(initial(), [], NOW + 10, { lostWrites: 2 });
