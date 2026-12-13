@@ -1,17 +1,16 @@
-# Agent rules
+# Agent guide
 
-Rules that most often break a build or a review. The full guide is [CONTRIBUTING.md](CONTRIBUTING.md).
+Router is a Claude Code Mod with zero runtime dependencies: `hooks/native-router.mjs` holds the engine calls, `lib/` the pure logic. [CONTRIBUTING.md](CONTRIBUTING.md) has the commands, layering, test conventions and lessons from review; read the section your change touches.
 
-1. Install tools with `npm run setup`. Never run `npm install` at the root, and never add a root lockfile or a runtime dependency.
-2. Before you push, run `npm run check`, `npm run typecheck`, `npm test` and `npm run test:plugin`. Report any you could not run.
-3. Every function that takes the engine's `$` lives in `hooks/native-router.mjs`. Never pass `$` into `lib/`.
-4. `lib/` is pure: no `$`, no file, network or clock of its own, no module state. `ui.render` hooks write no state while they draw.
-5. Models in `lib/ui/model/` are plain data; renderers in `terminal/` and `graphical/` never read config or `view`. Every colour comes from `lib/ui/tokens.mjs`.
-6. No `!` non-null assertion, no `@ts-ignore`, no new `any`. `biome-ignore` only with a one-line reason.
-7. A bug fix starts with a regression test that fails first. Use the helpers in `test/harness.mjs`; do not hand-roll element stubs.
-8. Change a golden (`test/fixtures/ui-golden/`) only for an intended UI change, with `UPDATE_GOLDEN=1`, and read the diff.
-9. Use no engine API newer than `MIN_CLAUDE_CODE` in `lib/config.mjs`, the one place the Claude Code version is written; tests and CI read it from there.
-10. A user-visible change adds a `CHANGELOG.md` line under `## Unreleased`. Do not bump the version.
-11. Never commit secrets or keys, and never show a key in output or an error. Never push to `main`; branch first.
+- `npm run setup` once per clone or worktree: it installs `tools/` and turns on the git hooks. A root `npm install` would make Claude Code install packages with the plugin.
+- `npm test` while you work. Pre-push runs `npm run verify` (all of CI) and gitleaks; fix a failure rather than skip it. `npm run pr:check` runs the PR rules: a `lib/` or `hooks/` change adds a line under `## Unreleased`, and only `release/*` sets the version.
 
-Read CONTRIBUTING.md before you start.
+What no tool checks:
+
+- Functions that take the engine's `$` stay in the hook file, because the engine does not follow `$` across an import. `lib/` gets I/O and time from the hook and keeps no module state, so it is tested without the engine.
+- `ui.render` writes no state. Renderers draw only the model they get, with colours from `lib/ui/tokens.mjs`.
+- No engine API newer than `MIN_CLAUDE_CODE` (`lib/config.mjs`). CI tests on that build; a local pass on a newer `claude` proves nothing.
+- A bug fix starts with a failing regression test built on `test/harness.mjs`, whose stubs refuse what the engine refuses.
+- Regenerate goldens (`UPDATE_GOLDEN=1`) only for an intended change, and name them in the PR.
+- Write CHANGELOG lines in the user's words; label `skip-changelog` only when users cannot see the change.
+- Errors and logs name a setting, never its value.
