@@ -480,7 +480,7 @@ Every main-turn failure also adds a `failure` row to the decision record: the er
 - `/router holds` lists each hold with its scope (`account` or `model`), kind, cause, end, next try when it has one and, for an account, the models it holds out: `plan (account) · window: 5h limit · back 19:00 · holds out …`.
 - `/router release <model|account>` ends one early: an account name, a model's key in `router.json` or a model id. A model held only through its account is not released alone; the reply points to `/router release plan`. The prompt offers the words held now. Releasing is not a fix: if the model still fails, it is held again.
 
-Not yet checked live: what `error_details` holds on a real failure (when it is present it is the text the `calendar` and `balance` rules read, and every path also works when it is absent), a real `rate_limit` at a 5h limit with a plan reading at 100% (the window kind relies on it), and a real `overloaded`. Tests use the shapes found in local transcripts.
+Checked live on a spend cap (Claude Code 2.1.332, 2026-11-26): `error_details` was absent, and the text came in `last_assistant_message`, which the router reads when `error_details` is missing. Not yet checked live: what `error_details` holds on other failures (when it is present it is the text the `calendar` and `balance` rules read, and every path also works when it is absent), a real `rate_limit` at a 5h limit with a plan reading at 100% (the window kind relies on it), and a real `overloaded`. Tests use the shapes found in local transcripts.
 
 ### Read the activity on the pane
 
