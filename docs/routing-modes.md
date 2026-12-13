@@ -1,6 +1,6 @@
 # Routing modes
 
-One routing mode trades cost against answer quality: `cost`, `balanced` (the default) or `quality`. With `table`, the mode moves each tier route by one fixed step. `shadow` keeps those table routes for requests; its automatic proposal uses the mode only as a capability margin. `auto` also uses only the capability margin. Neither automatic engine applies `modes.*.policy` patches.
+One routing mode trades cost against answer quality: `cost`, `balanced` (the default) or `quality`. With `table`, the mode moves each tier route by one fixed step. `shadow` keeps those table routes for requests; its automatic proposal and `auto` use the same [Auto presets](configuration.md#auto-presets). Neither automatic engine applies `modes.*.policy` patches.
 
 | Mode       | What changes                                                                                                                                                                                                                                                                                 |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -25,9 +25,9 @@ without a mode margin; eligible model-effort candidates still obey hard constrai
 turn's demand, from the demand the turn's advice gives, and keeps the mode margin.
 
 [Routing engines](configuration.md#routing-engine) are selected separately in the profile or through project overrides. `auto` is opt-in;
-`shadow` records proposals while `table` routes. Auto uses the mode only as a capability margin: `cost` subtracts 0.5
-from demand, `balanced` adds nothing and `quality` adds 0.5, clamped to 0–3. Tier pins use exact demand without a
-margin. Evaluation and default cutover are pending.
+`shadow` records proposals while `table` routes. Auto prefers qualifying subscription routes in `cost`, weighs the capability gain
+and Claude plan usage in `balanced`, and seeks extra capability for harder tasks in `quality`. See
+[Auto presets and tuning](configuration.md#auto-presets). These are preferences, not guaranteed savings.
 
 ## Choose a mode
 

@@ -50,6 +50,38 @@ test('lazy turn.start loads validated profile and project mode before freezing a
   assert.equal(h.loop().decision.auto.demand, 2);
 });
 
+for (const [mode, effort] of [
+  ['cost', 'low'],
+  ['balanced', 'high'],
+  ['quality', 'max'],
+]) {
+  test(`${mode} can start on a rated plan route from an unrated credit effort`, async () => {
+    const h = setup({
+      mode,
+      models: {
+        haiku: { capability: { low: 0.5, high: 1, max: 1.5 } },
+        flash: {
+          id: 'deepseek-flash[1m]',
+          input: 0.3,
+          cacheRead: 0.006,
+          output: 1.2,
+          contextWindow: 1000000,
+          billing: 'credits',
+          efforts: ['low', 'high', 'max'],
+          capability: { high: 1, max: 2 },
+        },
+      },
+    });
+    h.model('deepseek-flash[1m]');
+    answering(h, jevResponse('low', { low: 0.76, medium: 0.24 }, 0, { code: 1 }, 'produce'));
+    await start(h);
+    await drain(h.step({ ...step, model: 'deepseek-flash[1m]', effort: 'low' }));
+    assert.equal(h.requests[0].model, step.model);
+    assert.equal(h.requests[0].effort, effort);
+    assert.equal(h.loop().decision.reason, 'startup');
+  });
+}
+
 test('native custom catalog alias below requirement uses first-routed startup evidence', async () => {
   for (const strong of [true, false]) {
     const h = setup({

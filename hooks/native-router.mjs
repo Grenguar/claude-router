@@ -38,7 +38,7 @@ import {
   TIERS,
   tuningOf,
 } from '../lib/config.mjs';
-import { billingOf, planLimits } from '../lib/costs.mjs';
+import { billingOf, planLimits, planPressure } from '../lib/costs.mjs';
 import {
   addTurnRow,
   appendDecisions,
@@ -352,6 +352,7 @@ function createRouter(options) {
     noticeSurfaces: new Set(),
     // Whether this session already said its auto catalog declares no capability, so it says it once.
     capabilityNoticed: false,
+    pressureNoticed: false,
     projectNoticed: false,
     // The session start or surface attachment a notice can be drawn for; null before either.
     audience: /** @type {{ isInteractive: boolean, surface?: string | null } | null} */ (null),
@@ -1826,6 +1827,7 @@ function detailText(config, view, usage) {
   const missing = missingCredentials(config, view, config.classifier);
   return [
     `Router — routing ${view.mode === 'auto' ? 'on' : 'off'}`,
+    `Engine: ${config.routingEngine}`,
     ...(config.provider !== 'anthropic' ? [`Provider: ${config.provider} · ${config.nativePath}`] : []),
     ...(view.routingMode ? [`Mode: ${modeLabel(view.routingMode)}`] : []),
     ...(view.projectError ? [`Ignored: ${view.projectError}`] : []),
@@ -1851,6 +1853,8 @@ function detailText(config, view, usage) {
   ].join('\n');
 }
 
+const pressureAt = (cfg, context, now) => cfg.routingEngine !== 'table' && planPressure(cfg, context, now);
+
 async function contextOf($, loop) {
   const previous = loop.lastRequest ? loop.lastRequest.tokens + loop.lastRequest.outputTokens : null;
   try {
@@ -1858,7 +1862,12 @@ async function contextOf($, loop) {
     const estimate = usage.context.breakdown?.totalTokens;
     const observed = usage.context.tokens;
     const values = [previous, estimate, observed].filter((n) => Number.isFinite(n) && n >= 0);
-    return { tokens: values.length ? Math.max(...values) : null, known: Number.isFinite(estimate) };
+    return {
+      tokens: values.length ? Math.max(...values) : null,
+      known: Number.isFinite(estimate),
+      // A window can reset while the classifier runs. Only the decision-time flag goes into the trace.
+      rateLimits: usage.rateLimits,
+    };
   } catch {
     return { tokens: previous, known: false };
   }
@@ -2005,7 +2014,10 @@ function shadowProposal(
     const target = selectTarget({
       candidates,
       demand: demand.level,
-      mode: pin ? 'balanced' : mode,
+      mode,
+      pinned: Boolean(pin),
+      tuning: config.autoTuning,
+      planPressure: facts.planPressure,
       headroom: demand.headroom,
       escalation: demand.escalated,
     });
@@ -2090,9 +2102,9 @@ async function decideTurn($, router, e, signal, step) {
     validateGoal(router, e.turnId, messages);
     const origin = router.turnOrigins.get(e.turnId) ?? 'unknown';
     // A progress turn is the same task (sameTaskOf).
-    const facts = stepFacts(cfg, router, loop, e, messages, context);
+    const promptFacts = stepFacts(cfg, router, loop, e, messages, context);
     const asked = progressInput(
-      facts,
+      promptFacts,
       { goal: router.prompts.get(e.turnId), note: router.progressNotes.get(e.turnId) },
       cfg.context.recentTurns,
     );
@@ -2114,7 +2126,7 @@ async function decideTurn($, router, e, signal, step) {
           prompt: asked.prompt,
           turns: asked.turns,
           activeGoal: router.turnGoals.get(e.turnId)?.goal,
-          currentStep: router.progressNotes.get(e.turnId) ?? facts.prompt,
+          currentStep: router.progressNotes.get(e.turnId) ?? promptFacts.prompt,
           signal: controller.signal,
         });
     // The wait for advice alone, comparable with the activity probe's p95; the routing after it is not the classifier's.
@@ -2128,6 +2140,8 @@ async function decideTurn($, router, e, signal, step) {
     const keyword = pin || isProgressOrigin(origin) ? null : promptKeyword(router.prompts.get(e.turnId));
     const accountHolds = await routingHoldsOf($, cfg, router);
     const outage = adviceOutage(loop.noAdvice, result);
+    const now = Date.now();
+    const facts = { ...promptFacts, planPressure: pressureAt(cfg, context, now) };
     const traceInput = {
       facts,
       advice: result.advice,
@@ -2139,7 +2153,7 @@ async function decideTurn($, router, e, signal, step) {
       contextKnown: context.known,
       availableModels,
       accountHolds,
-      now: Date.now(),
+      now,
     };
     traceInput.held = heldIds(cfg, loop.held, accountHolds, traceInput.now);
     const selected =
@@ -2155,7 +2169,7 @@ async function decideTurn($, router, e, signal, step) {
       contextKnown: context.known,
       availableModels,
       accountHolds: traceInput.accountHolds,
-      now: Date.now(),
+      now,
       mode: step.cfg.routingMode.mode,
       offSwitches: router.offSwitches,
     });
@@ -2381,8 +2395,13 @@ async function reviewMidTurn($, router, cfg, loop, e, { context, nativeModel, av
     // Appends preserve the task evidence, but a command-only phase cannot authorize work after its snapshot.
     const advice =
       messages.length === review.observedUpTo ? review.answer.advice : { ...review.answer.advice, phase: null };
-    const facts = { ...stepFacts(cfg, router, loop, e, messages, context), midTurn: true };
     const reviewHolds = await routingHoldsOf($, cfg, router);
+    const now = Date.now();
+    const facts = {
+      ...stepFacts(cfg, router, loop, e, messages, context),
+      midTurn: true,
+      planPressure: pressureAt(cfg, context, now),
+    };
     const traceInput = {
       facts,
       advice,
@@ -2391,7 +2410,7 @@ async function reviewMidTurn($, router, cfg, loop, e, { context, nativeModel, av
       contextKnown: context.known,
       availableModels,
       accountHolds: reviewHolds,
-      now: Date.now(),
+      now,
     };
     traceInput.held = heldIds(cfg, loop.held, reviewHolds, traceInput.now);
     const selected =
@@ -2409,7 +2428,7 @@ async function reviewMidTurn($, router, cfg, loop, e, { context, nativeModel, av
       contextKnown: context.known,
       availableModels,
       accountHolds: traceInput.accountHolds,
-      now: Date.now(),
+      now,
       mode: cfg.routingMode?.mode ?? DEFAULTS.mode,
       offSwitches: router.offSwitches,
     });
@@ -3876,7 +3895,18 @@ async function* sendRouted($, router, e, next, step) {
     return yield* passMain($, e, next, loop, loopVersion, nativeModel, reason, router);
   }
   // Only a route approved by the candidate gate may use a recovery-only model.
-  if (cfg.routingEngine === 'auto') next.routedModel = loop.decision.model;
+  if (cfg.routingEngine === 'auto') {
+    next.routedModel = loop.decision.model;
+    // A shadow target or a move delayed by dwell is not a request on credits.
+    if (
+      !router.pressureNoticed &&
+      loop.decision.auto?.targetReason === 'plan-pressure' &&
+      cfg.models[loop.decision.route.model]?.billing === 'credits'
+    ) {
+      router.pressureNoticed = true;
+      $.ui.toast('Balanced Auto is using credits to conserve the Claude plan (at least 85% used).');
+    }
+  }
   let request = routedRequest(e, loop.decision);
   // Read again, not `turn`: a pinned turn's decision (decideTurn) fixed its pin's configs during this step.
   const traced = cfg.routingEngine === 'shadow' && !next.signal.aborted && (await $.session.id()) === sessionId;
@@ -3955,14 +3985,19 @@ function resetEngine(router, cfg, configured, model, messageCount, previous) {
 async function continueAuto($, router, cfg, prior, e, context, traceInput) {
   let loop = prior;
   const messages = await transcript($);
-  const facts = { ...stepFacts(cfg, router, loop, e, messages ?? [], context), midTurn: true };
+  const now = Date.now();
+  const facts = {
+    ...stepFacts(cfg, router, loop, e, messages ?? [], context),
+    midTurn: true,
+    planPressure: planPressure(cfg, context, now),
+  };
   // An unreadable transcript cannot establish that an image-ineligible request is safe.
   facts.hasImages = messages ? hasImages(messages) : true;
   const observed = messages
     ? routingBucket(observedActivity(messages, Math.max(promptIndex(messages), (loop.observedFrom ?? 0) - 1)))
     : null;
   const previous = loop.decision;
-  loop = autoRoute(cfg, loop, { ...traceInput, facts, now: Date.now() }, { continuation: true, observed });
+  loop = autoRoute(cfg, loop, { ...traceInput, facts, now }, { continuation: true, observed });
   if (JSON.stringify(previous.auto) !== JSON.stringify(loop.decision.auto))
     addDecision(
       router,
@@ -4116,15 +4151,18 @@ async function* mainStep($, router, e, next) {
     loop = await reviewMidTurn($, router, cfg, loop, e, { context, nativeModel, availableModels });
     loop = await moveOnObserved($, router, cfg, loop, e, context);
     const stepHolds = await routingHoldsOf($, cfg, router);
+    const images = cfg.routingEngine === 'auto' ? false : await imagesOf($, cfg, loop.decision);
+    const now = Date.now();
     const traceInput = {
-      hasImages: cfg.routingEngine === 'auto' ? false : await imagesOf($, cfg, loop.decision),
+      hasImages: images,
+      planPressure: cfg.routingEngine === 'shadow' && planPressure(cfg, context, now),
       nativeModel,
       contextTokens: context.tokens,
       contextKnown: context.known,
       availableModels,
       effort: e.effort,
       accountHolds: stepHolds,
-      now: Date.now(),
+      now,
     };
     traceInput.held = heldIds(cfg, loop.held, stepHolds, traceInput.now);
     loop =
@@ -4666,6 +4704,7 @@ async function startSession($, router, e) {
   router.loadFailed = false;
   router.noticeSurfaces.clear();
   router.capabilityNoticed = false;
+  router.pressureNoticed = false;
   router.projectNoticed = false;
   router.audience = e;
   // A clear queued by a previous session's agent says nothing about this session's holds.

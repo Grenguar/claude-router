@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { DEFAULTS, loadConfig } from '../lib/config.mjs';
-import { agentCosts, billingOf, isEffortOnly, periodCost, planLimits, resetText } from '../lib/costs.mjs';
+import { agentCosts, billingOf, isEffortOnly, periodCost, planLimits, planPressure, resetText } from '../lib/costs.mjs';
 import { emptyUsage, recordUsage, replyEntry, summarize } from '../lib/usage.mjs';
 
 const NOW = new Date(2026, 10, 3, 12).getTime();
@@ -40,6 +40,23 @@ const AGENTS = {
   passed: { workflow: { agents: 1, models: { 'claude-opus-5-5': { agents: 1, usd: 0.4 } } } },
   undated: null,
 };
+
+test('only a current, attributable Claude plan window indicates pressure', () => {
+  const high = { ...FIVE_HOUR, percentUsed: 85 };
+  const active = (config, limit) => planPressure(config, { rateLimits: [limit] }, NOW);
+  assert.equal(active(DEFAULTS, high), true);
+  assert.equal(active(DEFAULTS, { ...high, kind: 'seven_day' }), true);
+  assert.equal(active(DEFAULTS, { ...high, percentUsed: 84 }), false);
+  assert.equal(active(DEFAULTS, { ...high, kind: 'spend_limit' }), false);
+  assert.equal(active(DEFAULTS, { ...high, resetsAt: new Date(NOW).toISOString() }), false);
+  assert.equal(active(DEFAULTS, { ...high, resetsAt: null }), false);
+  assert.equal(planPressure(DEFAULTS, null, NOW), false);
+  for (const model of [{ id: 'gpt-test' }, { id: 'claude-other', account: 'second' }]) {
+    const other = { billing: 'plan', ...model };
+    assert.equal(active({ models: { other } }, high), false);
+    assert.equal(active({ models: { ...DEFAULTS.models, other } }, high), false);
+  }
+});
 
 test('plan limits list the windows Claude Code reported, in order, with their reset times', () => {
   assert.deepEqual(planLimits(null), []);

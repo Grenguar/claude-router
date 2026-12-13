@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Auto now prefers qualifying plan models in cost mode. Balanced can use credits for a capability gain or to conserve a nearly exhausted Claude plan; quality seeks extra capability on harder tasks. Tune the presets with `autoTuning`. Table remains the default.
+- Auto can leave an unrated credit effort for a qualified plan model on the first request. The Policy tab explains Auto modes and headless `/router` names the active engine.
+- Replay splits estimates into plan, credits and unknown. Merging a newer, shorter trace no longer loses the end of a compatible recording.
+
 ## 1.36.0 (2026-12-02)
 
 - Select Valar Joey (`joey-1`) or Valar Elephant (`elephant-1`) on the `/router` Classifier tab. Both use the same Valar API key with Decisions access. Set it with `/plugin configure router` or `VALAR_API_KEY`. These classifiers send bounded prompt text to `api.valarhq.ai` when selected. Jev remains the default, and switching classifiers does not change your execution provider.

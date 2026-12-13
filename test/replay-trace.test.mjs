@@ -44,6 +44,12 @@ const initial = () => newTrace(NOW, { configured, config, loop });
 const event = (at = NOW) => ({ type: 'end', at });
 const key = (id) => TRACE_PREFIX + id;
 
+test('trace tuning keeps only supported values and fills partial snapshots without changing legacy shapes', () => {
+  const config = traceConfig({ autoTuning: { costDiscount: 1, qualityHeadroom: 123, extra: 'CANARY' } });
+  assert.deepEqual(config.autoTuning, { costDiscount: 1, balancedCreditGap: 1, qualityHeadroom: 0.5 });
+  assert.equal(Object.hasOwn(traceConfig({}), 'autoTuning'), false);
+});
+
 test('snapshot freezes execution policy/cache/provider/prices without classifier endpoints or text', () => {
   const canary = 'CANARY_PRIVATE_PROMPT_TOOL_PATH_KEY';
   const polluted = {

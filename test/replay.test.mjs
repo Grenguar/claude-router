@@ -610,6 +610,121 @@ async function oneTurn(config = {}, response = null, continuationModel = null, m
   return { h, record: traceOf(h) };
 }
 
+for (const [pressure, gap, expected, targetReason, expires = false] of [
+  [85, 1, 'claude-haiku-5-5', 'prefer-plan', true],
+  [84, 1, 'claude-haiku-5-5', 'prefer-plan'],
+  [85, 1, 'claude-sonnet-5-5', 'plan-pressure'],
+  [84, 0.5, 'claude-sonnet-5-5', 'credit-gap'],
+]) {
+  test(`shadow, live and replay agree with ${pressure}% plan use and a ${gap} credit gap${expires ? ' across reset' : ''}`, async (t) => {
+    const now = Date.parse('2026-11-16T10:00:00Z');
+    t.mock.timers.enable({ apis: ['Date'], now });
+    const runs = [];
+    const answer = jevResponse('medium', { medium: 1 }, 0, { code: 1 }, 'produce');
+    for (const routingEngine of ['shadow', 'auto']) {
+      const h = shadowHarness(
+        {
+          routingEngine,
+          autoTuning: { balancedCreditGap: gap },
+          models: {
+            haiku: { capability: { medium: 2 } },
+            sonnet: { capability: { high: 2.5 }, billing: 'credits' },
+            opus: { capability: {} },
+            fable: { capability: {} },
+          },
+        },
+        undefined,
+        answer,
+      );
+      if (expires)
+        h.http(async () => {
+          t.mock.timers.tick(100);
+          return {
+            ok: true,
+            status: 200,
+            text: JSON.stringify(answer),
+            headers: {},
+          };
+        });
+      h.usage({
+        context: { tokens: 1000, breakdown: { totalTokens: 1000 } },
+        rateLimits: [
+          {
+            kind: 'five_hour',
+            percentUsed: pressure,
+            resetsAt: new Date(Date.now() + (expires ? 100 : 60000)).toISOString(),
+          },
+        ],
+      });
+      await h.event('session.start', { cwd: '/fixture' });
+      await h.event('turn.start', { turnId: step.turnId, text: 'One edit.' });
+      h.messages(async () => [user('One edit.')]);
+      await drain(h.step(step));
+      await drain(h.step({ ...step, index: 1 }));
+      await h.event('turn.complete', { turnId: step.turnId });
+      runs.push(h);
+    }
+    const [shadow, live] = runs;
+    assert.deepEqual(
+      live.requests.map((r) => r.model),
+      [expected, expected],
+    );
+    const decision = readDecisions(shadow.preferences.get('decisions:v1:s1')).rows.find((r) => r.kind === 'start');
+    assert.equal(decision.alt.targetReason, targetReason);
+    const notices = (h) => h.toasts.filter((text) => text.includes('conserve the Claude plan'));
+    assert.equal(notices(live).length, targetReason === 'plan-pressure' ? 1 : 0);
+    assert.deepEqual(notices(shadow), []);
+    assert.equal(decision.alt.serve, expected === step.model ? 'haiku@medium' : 'sonnet@high');
+    const trace = traceOf(shadow);
+    assert.equal(trace.events[0].configured.autoTuning.balancedCreditGap, gap);
+    const ops = trace.events
+      .filter((e) => e.type === 'request')
+      .flatMap((e) => e.operations)
+      .filter((o) => o.kind !== 'observed');
+    assert.deepEqual(
+      ops.map((o) => !!o.planPressure),
+      [targetReason === 'plan-pressure', targetReason === 'plan-pressure'],
+    );
+    const table = replayTable(trace);
+    assert.deepEqual(table.mismatches, []);
+    assert.deepEqual(
+      replayAuto(trace, table.rows).map((r) => r.pair.model),
+      [expected, expected],
+    );
+    const report = evaluateReplay([exportOf(trace)]);
+    assert.equal(report.status, 'ok');
+    const { auto, table: original } = report.sessions[0].modes.balanced;
+    assert.equal(auto.byBilling.credits.requests, expected === step.model ? 0 : 2);
+    for (const result of [original, auto]) {
+      const groups = Object.values(result.byBilling);
+      assert.equal(
+        groups.reduce((n, x) => n + x.requests, 0),
+        result.requests,
+      );
+      assert.equal(
+        groups.reduce((n, x) => n + x.pricedRequests, 0),
+        result.conditionalCost.pricedRequests,
+      );
+      assert.equal(
+        groups.reduce((n, x) => n + x.minUsd, 0),
+        result.conditionalCost.minUsd,
+      );
+    }
+  });
+}
+
+test('an unanswered native passthrough is unknown billing even when the native model is in the catalog', async () => {
+  const { record } = await oneTurn({}, { stopReason: null, usage: null });
+  const table = replayTable(record);
+  const first = record.events.find((event) => event.type === 'request');
+  first.operations[0].expected.reason = 'classifier-unavailable';
+  const reply = record.events.find((event) => event.type === 'response');
+  reply.unanswered = true;
+  const [row] = replayAuto(record, table.rows);
+  assert.equal(row.reason, 'classifier-unavailable');
+  assert.equal(row.external, true);
+});
+
 test('a mode-excluded native request stops auto replay before it can price the table response', async () => {
   const models = Object.fromEntries(
     ['haiku', 'sonnet', 'opus', 'fable'].map((name) => [name, { autoUse: { cost: 'never' } }]),
