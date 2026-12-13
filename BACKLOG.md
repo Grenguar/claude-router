@@ -38,3 +38,4 @@ Ideas and minor issues that can wait for the next release. Add an item when you 
 - Pass a time zone to formatters so tests need not set `process.env.TZ`.
 - Test hover spans as band model data instead of inferring them from `left` and absolute positioning.
 - Split the large `hook-pane`, `hook-auto`, `auto-engine`, `config`, `panel` and view test files.
+- **Hook file size.** A call-graph scan of `hooks/native-router.mjs` on 2026-12-13 (4,992 lines) found about 2.5% that can move to `lib/`: almost every function takes `$` or router state. The one candidate is `shadowProposal` (about 120 lines, built from `lib/` calls, covered by about 60 hook tests). Measure again before you propose a wider split.
