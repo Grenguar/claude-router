@@ -94,15 +94,16 @@ test('Kimi, MiniMax and Z.ai rows read by model name and column name', () => {
   assert.throws(() => parseKimi('<table><tbody /></table>'), /no kimi-k3.1-pro row/);
   const minimax = `| **Model** | **Input** \\$ / M tokens | **Output** \\$ / M tokens | **Prompt caching Read** \\$ / M tokens |
 | :- | :-: | :-: | :-: |
+| **MiniMax-M4** | \\$0.80 | \\$3.10 | \\$0.05 |
 | **MiniMax-M3.1-Flash** | \\$0.15 | \\$0.60 | \\$0.015 |`;
-  assert.deepEqual(parseMinimax(minimax), { 'MiniMax-M3.1-Flash[1m]': { input: 0.15, output: 0.6, cacheRead: 0.015 } });
+  assert.deepEqual(parseMinimax(minimax), { 'MiniMax-M4[1m]': { input: 0.8, output: 3.1, cacheRead: 0.05 } });
   // Columns in another order still read by name.
   const zai = `| Model | Output | Cached Input Storage | Cached Input | Input |
 | :- | :- | :- | :- | :- |
-| GLM-5.3 | \\$4.4 | Limited-time Free | \\$0.26 | \\$1.4 |
+| GLM-5.4 | \\$4.4 | Limited-time Free | \\$0.26 | \\$1.4 |
 | GLM-5.3-Flash | \\$0.50 | Limited-time Free | \\$0.03 | \\$0.15 |`;
   assert.deepEqual(parseZai(zai), {
-    'glm-5.3[1m]': { input: 1.4, cacheRead: 0.26, output: 4.4 },
+    'glm-5.4[1m]': { input: 1.4, cacheRead: 0.26, output: 4.4 },
     'glm-5.3-flash[1m]': { input: 0.15, cacheRead: 0.03, output: 0.5 },
   });
 });

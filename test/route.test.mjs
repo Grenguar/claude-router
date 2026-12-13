@@ -804,7 +804,7 @@ test('a real reply from a held model drops its hold and streak; an empty or subs
 });
 
 const GLM = {
-  id: 'glm-5.3[1m]',
+  id: 'glm-5.4[1m]',
   input: 1,
   output: 2,
   cacheRead: 0.1,

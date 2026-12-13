@@ -808,7 +808,7 @@ test('this session’s tool agreement has its own block until there are counts a
 const HOUR = 3_600_000;
 const ROUTES_NOW = Date.parse('2026-11-19T10:00:00Z');
 const GLM = {
-  id: 'glm-5.3[1m]',
+  id: 'glm-5.4[1m]',
   input: 1,
   output: 2,
   cacheRead: 0.1,

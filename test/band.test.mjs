@@ -428,7 +428,7 @@ const heldBand = {
   mode: 'auto',
   phase: 'routed',
   tier: 'high',
-  selectedModel: 'glm-5.3[1m]',
+  selectedModel: 'glm-5.4[1m]',
   effort: 'max',
   reason: 'model-held',
   fallback: { from: 'opus', step: 1, of: 2 },
@@ -459,10 +459,10 @@ test('a model held out names who holds it and until when in the band, the plain 
 
 test('the toast of a switch to a fallback names the holder and its end before the route that runs', () => {
   const opus = { model: 'claude-opus-5-5', effort: 'medium' };
-  const glm = { model: 'glm-5.3[1m]', effort: 'max', reason: 'model-held' };
+  const glm = { model: 'glm-5.4[1m]', effort: 'max', reason: 'model-held' };
   assert.equal(
     switchToast(DEFAULTS, opus, glm, null, 'Claude plan 5h limit · back 19:00'),
-    'Claude plan 5h limit · back 19:00 → GLM 5.3 · max',
+    'Claude plan 5h limit · back 19:00 → GLM 5.4 · max',
   );
-  assert.equal(switchToast(DEFAULTS, opus, glm, null), 'Model changed: Opus 5.5 · medium → GLM 5.3 · max · ! held out');
+  assert.equal(switchToast(DEFAULTS, opus, glm, null), 'Model changed: Opus 5.5 · medium → GLM 5.4 · max · ! held out');
 });

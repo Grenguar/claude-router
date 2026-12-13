@@ -105,6 +105,19 @@ test('an unsuffixed row seeds both its effort and the default column', () => {
   assert.ok(entry.notes.some((note) => note.includes('no effort suffix')));
 });
 
+test('new GLM and MiniMax rows bind to their own versions and measured efforts', () => {
+  const evaluations = { artificial_analysis_intelligence_index: 40 };
+  const { entries } = aaOverlay(
+    [...calibrationRows, { name: 'GLM-5.4 (High)', evaluations }, { name: 'MiniMax M4 (Max)', evaluations }],
+    { checked: '2026-12-13' },
+  );
+  assert.equal(entries['glm-5.4'].capability.high.default, 2);
+  assert.ok(entries['minimax-m4'].aliases.includes('MiniMax-M4'));
+  assert.equal(entries['minimax-m4'].capability.max.default, 2);
+  assert.equal(entries['glm-5.3'], undefined);
+  assert.equal(entries['minimax-m3.1-flash'], undefined);
+});
+
 test('a row that names its effort seeds only that effort', () => {
   const evaluations = {
     artificial_analysis_intelligence_index: 40,
@@ -133,16 +146,20 @@ test('Codex evidence uses exact OpenAI identities and explicitly measured effort
       { ...openai('GPT-6 Luna (Medium)'), model_creator: { name: 'Other' } },
       openai('GPT-6.2 Sol (High)'),
       openai('GPT-6.2 Astra (High)'),
+      openai('GPT-6.3 Astra (Medium)'),
+      openai('GPT-6.3 Astra (Preview, High)'),
+      openai('GPT-6.3 Astra'),
       openai('GPT-6.1 Terra (High)'),
     ],
-    { checked: '2026-11-29' },
+    { checked: '2026-12-13' },
   );
   assert.deepEqual(
     Object.keys(entries)
       .filter((id) => id.startsWith('gpt-'))
       .sort(),
-    ['gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-astra', 'gpt-6.2-sol'],
+    ['gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.3-astra'],
   );
+  assert.deepEqual(Object.keys(entries['gpt-6.3-astra'].capability), ['medium']);
   assert.deepEqual(entries['gpt-6-luna'].aliases, ['gpt-6-luna', 'openai/gpt-6-luna']);
   assert.deepEqual(Object.keys(entries['gpt-6-luna'].capability), ['low', 'high']);
   assert.equal(entries['gpt-6-luna'].capability.high.default, 2);

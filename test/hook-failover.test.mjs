@@ -397,7 +397,7 @@ test('the monthly spend limit holds until the account’s configured reset', asy
 });
 
 const GLM = {
-  id: 'glm-5.3[1m]',
+  id: 'glm-5.4[1m]',
   input: 1,
   output: 2,
   cacheRead: 0.1,
@@ -769,7 +769,7 @@ test('a switch to a chain target is announced with the holder and its end, then 
     streak: 1,
   });
   assert.deepEqual(await turn(h, 't2').then((r) => [r.model, r.effort]), [GLM_ID, 'max']);
-  assert.equal(h.toasts.at(-1), 'Claude plan 5h limit · back 03:17 → GLM 5.3 · max');
+  assert.equal(h.toasts.at(-1), 'Claude plan 5h limit · back 03:17 → GLM 5.4 · max');
   assert.deepEqual(h.view().fallback, { from: 'opus', step: 2, of: 2 });
   assert.ok(texts(await h.render()).includes('↷ Opus 5.5 held · fallback 2 of 2'));
   t.mock.timers.tick(3 * HOUR + MINUTE);
@@ -978,7 +978,7 @@ test('a probe that gets no reply is sent again on the stand-in in the same step'
   assert.equal(h.view().selectedModel, GLM_ID);
   assert.deepEqual(
     h.toasts.filter((text) => text.includes('still limited')),
-    ['Opus 5.5 still limited → GLM 5.3'],
+    ['Opus 5.5 still limited → GLM 5.4'],
   );
   await h.event('turn.complete', { turnId: 't1', isAborted: false });
   const [row] = failureRows(h);

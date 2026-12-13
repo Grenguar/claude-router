@@ -280,8 +280,8 @@ try {
   const reports = [];
   for (const scenario of [
     { provider: 'deepseek', profile: '{}', expectedHigh: 'deepseek-flash' },
-    { provider: 'zai', profile: '{}', expectedHigh: 'glm-5.3' },
-    { provider: 'minimax', profile: '{}', expectedHigh: 'MiniMax-M3.1-Flash' },
+    { provider: 'zai', profile: '{}', expectedHigh: 'glm-5.4' },
+    { provider: 'minimax', profile: '{}', expectedHigh: 'MiniMax-M4' },
     { provider: 'mimo', profile: '{}', expectedHigh: 'mimo-v2.6-pro' },
     { provider: 'kimi', profile: '{}', expectedHigh: 'kimi-k3.1-pro' },
     ...['minimax', 'mimo', 'kimi'].map((provider) => ({ provider, profile: null })),

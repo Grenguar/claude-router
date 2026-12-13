@@ -511,7 +511,7 @@ const config = loadConfig({
   userFile: {
     models: {
       glm: {
-        id: 'glm-5.3[1m]',
+        id: 'glm-5.4[1m]',
         input: 1,
         output: 2,
         cacheRead: 0.1,
@@ -536,8 +536,8 @@ const config = loadConfig({
 test('a model’s account is its configured one, the plan for a plan model, else itself', () => {
   assert.equal(accountOfModel(config, opus), 'plan');
   assert.equal(accountOfModel(config, 'claude-haiku-5-5'), 'plan');
-  assert.equal(accountOfModel(config, 'glm-5.3'), 'zai');
-  assert.equal(accountOfModel(config, 'glm-5.3[1m]'), 'zai');
+  assert.equal(accountOfModel(config, 'glm-5.4'), 'zai');
+  assert.equal(accountOfModel(config, 'glm-5.4[1m]'), 'zai');
   assert.equal(accountOfModel(config, 'deepseek-flash'), 'deepseek');
   assert.equal(accountOfModel(config, 'gpt-6.2'), null);
   assert.equal(accountOfModel(config, undefined), null);
@@ -548,9 +548,9 @@ test('an account hold covers every model of the account, beside the model holds'
   const accountHolds = {
     plan: failureHold({ kind: 'window', scope: 'account', until: now + HOUR }, 'rate_limit', undefined, now),
   };
-  const held = fails({}, 'glm-5.3[1m]', 'overloaded', now);
+  const held = fails({}, 'glm-5.4[1m]', 'overloaded', now);
   const planIds = ['fable', 'opus', 'sonnet', 'haiku'].map((alias) => config.models[alias].id);
-  assert.deepEqual(heldIds(config, held, accountHolds, now), ['glm-5.3[1m]', ...planIds]);
+  assert.deepEqual(heldIds(config, held, accountHolds, now), ['glm-5.4[1m]', ...planIds]);
   assert.deepEqual(heldIds(config, held, accountHolds, now + 5 * MINUTE), planIds);
   assert.deepEqual(heldIds(config, held, accountHolds, now + HOUR), []);
   assert.deepEqual(heldIds(config, undefined, undefined, now), []);
@@ -671,8 +671,8 @@ for (const [name, until] of [
   });
 
 test('a failure under another spelling of a held model’s id doubles that hold under its own key', () => {
-  const first = fails({}, 'glm-5.3', 'overloaded', now);
-  const again = fails(first, 'glm-5.3[1m]', 'overloaded', now + 5 * MINUTE);
-  assert.deepEqual(Object.keys(again), ['glm-5.3']);
-  assert.equal(again['glm-5.3'].streak, 2);
+  const first = fails({}, 'glm-5.4', 'overloaded', now);
+  const again = fails(first, 'glm-5.4[1m]', 'overloaded', now + 5 * MINUTE);
+  assert.deepEqual(Object.keys(again), ['glm-5.4']);
+  assert.equal(again['glm-5.4'].streak, 2);
 });

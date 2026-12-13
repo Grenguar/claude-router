@@ -124,7 +124,7 @@ const CHAINED = loadConfig({
   userFile: {
     models: {
       glm: {
-        id: 'glm-5.3[1m]',
+        id: 'glm-5.4[1m]',
         input: 1,
         output: 2,
         cacheRead: 0.1,
@@ -141,12 +141,12 @@ const HOLD = { error: 'rate_limit', since: NOW, streak: 1 };
 const HELD = {
   fallback: { from: 'opus', step: 1, of: 2 },
   reason: 'model-held',
-  selectedModel: 'glm-5.3[1m]',
-  actualModel: 'glm-5.3[1m]',
+  selectedModel: 'glm-5.4[1m]',
+  actualModel: 'glm-5.4[1m]',
   effort: 'max',
   holds: {
     accounts: { plan: { ...HOLD, kind: 'window', window: 'five_hour', until: NOW + 3 * 3600e3 } },
-    models: { 'glm-5.3[1m]': { ...HOLD, kind: 'availability', error: 'overloaded', until: NOW + 600e3, streak: 2 } },
+    models: { 'glm-5.4[1m]': { ...HOLD, kind: 'availability', error: 'overloaded', until: NOW + 600e3, streak: 2 } },
   },
 };
 
