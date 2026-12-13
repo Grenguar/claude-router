@@ -114,6 +114,32 @@
                 "maxLines": 93
               }
             }
+          },
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["node:*"],
+                    "message": "lib/ is pure: the hook passes in files, network, processes and time, so unit tests run without the engine."
+                  }
+                ]
+              }
+            },
+            "noRestrictedGlobals": {
+              "level": "error",
+              "options": {
+                "deniedGlobals": {
+                  "fetch": "lib/ is pure: the hook passes fetch in.",
+                  "process": "lib/ is pure: the hook passes environment and process facts in.",
+                  "require": "lib/ is ESM and pure: import from lib/ only.",
+                  "setTimeout": "lib/ is pure: timers belong to the hook ($.clock).",
+                  "setInterval": "lib/ is pure: timers belong to the hook ($.clock).",
+                  "setImmediate": "lib/ is pure: timers belong to the hook ($.clock)."
+                }
+              }
+            }
           }
         }
       }

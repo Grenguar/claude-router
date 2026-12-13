@@ -7,7 +7,7 @@ import { decide, initialState } from '../lib/policy.mjs';
 import { chooseRoute, continueRoute, emptyLoop } from '../lib/route.mjs';
 import { advice, EFFORT_SHARED, T0 } from './helpers.mjs';
 
-// Routing decisions pinned across refactors. Regenerate with GOLDEN_WRITE=1 node --test test/route-golden.test.mjs
+// Routing decisions pinned across refactors. Regenerate with UPDATE_GOLDEN=1 node --test test/route-golden.test.mjs
 // only for an intended decision change, and say why in the commit.
 const FIXTURE = new URL('./fixtures/route-golden.json', import.meta.url);
 
@@ -380,7 +380,7 @@ const normalize = (value) =>
   JSON.parse(JSON.stringify(value, (_, v) => (typeof v === 'number' ? Math.round(v * 1e9) / 1e9 : v)));
 
 const current = normalize(scenarios());
-if (process.env.GOLDEN_WRITE === '1') {
+if (process.env.UPDATE_GOLDEN === '1') {
   const lines = Object.entries(current).map(([name, value]) => `  ${JSON.stringify(name)}: ${JSON.stringify(value)}`);
   writeFileSync(FIXTURE, `{\n${lines.join(',\n')}\n}\n`);
 }
