@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.37.0 (2026-12-13)
+
+### Summary
+
+Auto now distinguishes subscription capacity from credits. A lower API price does not always mean less extra spending. Table remains the default.
+
+### Changes
+
+- **Cost** prefers a qualifying plan model. **Balanced** can use credits for a significant capability gain, or when a current Claude plan window reaches 85% usage. A notice explains the latter once per session. Router does not treat a Claude window as a Codex quota reading.
+- **Quality** seeks extra capability for harder tasks. A qualifying plan route can replace an unrated starting effort on a credit model without inventing a capability score.
+- Check the engine and mode in `/router`. Replay now splits estimates by plan, credits and unknown. A newer, shorter export no longer truncates a longer compatible trace.
+
+### Upgrade
+
+Update Router and reload your plugins before adding the optional `autoTuning` settings. Older versions reject that key. Existing profiles need no edits.
+
+If you use Auto, check each model's `billing` setting. Balanced can spend credits to conserve a plan. Use `/router mode cost` to keep preferring the plan, or `/router engine shadow` to compare Auto while table routes. Cost mode is not a spending cap.
+
+[Auto presets and tuning](https://github.com/alexei-led/claude-router/blob/v1.37.0/docs/configuration.md#auto-presets) · [Compare v1.36.0 to v1.37.0](https://github.com/alexei-led/claude-router/compare/v1.36.0...v1.37.0)
+
 ## 1.36.0 (2026-12-02)
 
 - Select Valar Joey (`joey-1`) or Valar Elephant (`elephant-1`) on the `/router` Classifier tab. Both use the same Valar API key with Decisions access. Set it with `/plugin configure router` or `VALAR_API_KEY`. These classifiers send bounded prompt text to `api.valarhq.ai` when selected. Jev remains the default, and switching classifiers does not change your execution provider.
