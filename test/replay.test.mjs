@@ -585,6 +585,92 @@ test('incremental exports merge monotonically and conflicts exclude, never doubl
   assert.equal(conflict.fidelity.checkedSessions, 0);
 });
 
+for (const unreadable of [false, true])
+  test(`replay checks the prefix from before an ${unreadable ? 'unreadable-store' : 'evicted-store'} resume and counts the new turns as omitted`, async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-22T10:00:00Z') });
+    const path = '/fixture/team/router-traces.json';
+    const key = `${TRACE_PREFIX}s1`;
+    const runTurn = async (h, turnId, messages, steps = 1) => {
+      h.messages(async () => messages);
+      await h.event('turn.start', { turnId, text: 'Synthetic task' });
+      for (let index = 0; index < steps; index++)
+        await drain(h.step({ ...step, turnId, index, messageCount: messages.length }));
+      await h.event('turn.complete', { turnId });
+    };
+    const exportTrace = async (h) => {
+      assert.match((await h.event('command.run', { command: 'router', args: 'trace export' })).text, /Exported 1 /);
+      return JSON.parse(h.files.get(path));
+    };
+    const first = shadowHarness();
+    await first.event('session.start', { cwd: '/fixture' });
+    await runTurn(first, 'before', [user('one')]);
+    const prefix = await exportTrace(first);
+    assert.deepEqual(traceOf(first).incomplete, []);
+
+    t.mock.timers.tick(1000);
+    const resumed = shadowHarness({}, first.preferences);
+    if (unreadable) {
+      first.preferences.set(key, { version: 0 });
+      const read = resumed.$.store.get;
+      resumed.$.store.get = async (name) => {
+        const value = await read(name);
+        // The undecodable entry is gone by the time the recorder flushes its first turn.
+        if (name === key && value?.version === 0) first.preferences.delete(key);
+        return value;
+      };
+    } else first.preferences.delete(key);
+    await resumed.event('session.start', { cwd: '/fixture' });
+    const history = [user('one'), assistant('reply'), user('two')];
+    await runTurn(resumed, 'resumed', history, 2);
+    await runTurn(resumed, 'later', [...history, assistant('reply'), user('three')]);
+    const suffix = await exportTrace(resumed);
+    const restarted = traceOf(resumed);
+    assert.ok(restarted.incomplete.includes(unreadable ? 'resume' : 'mid-session'));
+    assert.ok(restarted.startedAt > prefix.sessions[key].startedAt);
+    const prefixReport = evaluateReplay([prefix]);
+    for (const exports of [
+      [prefix, suffix],
+      [suffix, prefix],
+      [prefix, suffix, suffix, prefix],
+    ]) {
+      const report = evaluateReplay(exports);
+      assert.equal(report.status, 'ok');
+      assert.equal(report.coverage.exportCohort.sessions, 1);
+      assert.equal(report.coverage.exportCohort.usableSessions, 1);
+      assert.equal(report.coverage.exportCohort.usableTurns, 1);
+      assert.deepEqual(report.coverage.capped, { turns: 2, events: restarted.events.length });
+      assert.deepEqual(report.fidelity, prefixReport.fidelity);
+      assert.equal(report.fidelity.checkedSessions, 1);
+      assert.equal(report.fidelity.passed, true);
+    }
+  });
+
+test('a competing trace writer still marks the stored recording as conflicted', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-22T10:00:00Z') });
+  const first = shadowHarness();
+  await first.event('session.start', { cwd: '/fixture' });
+  await first.event('turn.start', { turnId: 'first', text: 'Synthetic task' });
+  await drain(first.step({ ...step, turnId: 'first' }));
+  await first.event('turn.complete', { turnId: 'first' });
+  await first.event('command.run', { command: 'router', args: 'trace export' });
+  const key = `${TRACE_PREFIX}s1`;
+  const saved = first.preferences.get(key);
+  assert.deepEqual(traceOf(first).incomplete, []);
+  first.preferences.delete(key);
+
+  t.mock.timers.tick(1000);
+  const second = shadowHarness({}, first.preferences);
+  await second.event('session.start', { cwd: '/fixture' });
+  second.messages(async () => [user('one'), assistant('reply'), user('two')]);
+  await second.event('turn.start', { turnId: 'second', text: 'Synthetic task' });
+  await drain(second.step({ ...step, turnId: 'second', messageCount: 3 }));
+  // The first writer puts its recording back after the second started but before it flushes.
+  first.preferences.set(key, saved);
+  await second.event('turn.complete', { turnId: 'second' });
+  await second.event('command.run', { command: 'router', args: 'trace export' });
+  assert.ok(traceOf(second).incomplete.includes('conflict'));
+});
+
 test('older continuation evidence blocks auto without changing fidelity denominator', async () => {
   const record = await capture({ continuations: true });
   for (const event of record.events) for (const op of event.operations ?? []) delete op.actualHasImages;
@@ -629,6 +715,11 @@ for (const [name, value, message] of [
   ['an export with no version', {}, /expected version 1 sessions object/],
   ['sessions that are null', { version: 1, sessions: null }, /expected version 1 sessions object/],
   ['sessions that are a list', { version: 1, sessions: [] }, /expected version 1 sessions object/],
+  [
+    'an invalid Delete history time',
+    { version: 1, sessions: {}, resetAt: 'yesterday' },
+    /invalid trace export reset time/,
+  ],
   ['a session with no events', { version: 1, sessions: { secret: {} } }, /expected events array/],
   ['an event with no timestamp', eventsExport({ type: 'end' }), /event timestamp required/],
   ['an event timestamp that is not finite', eventsExport({ type: 'end', at: Number.NaN }), /event timestamp required/],
