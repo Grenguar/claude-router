@@ -2,8 +2,9 @@
 // excluded and the routing profile.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { DECISIONS_PREFIX } from '../lib/decisions.mjs';
-import { answering, CONFIG, drain, harness, JEV_KEY, step } from './harness.mjs';
+import { DECISIONS_PREFIX, readDecisions } from '../lib/decisions.mjs';
+import { replayAuto, replayTable } from '../lib/replay.mjs';
+import { answering, CONFIG, drain, harness, JEV_KEY, step, traceOf } from './harness.mjs';
 import { assistant, jevResponse, user } from './helpers.mjs';
 
 const MODELS = {
@@ -136,4 +137,48 @@ test('the decisions listing names what auto would serve and why', async () => {
   const row = await turn(h, 't1');
   const listing = await h.event('command.run', { command: 'router', args: 'decisions' });
   assert.ok(listing.text.includes(`auto would serve ${row.alt.serve} (startup)`), listing.text);
+});
+
+test('shadow and replay retain the plan-equivalent cash-capped fallback', async () => {
+  const h = await shadowSession({
+    policy: { cashCapUsd: 2, reviewEveryRequests: 0 },
+    models: {
+      haiku: { billing: 'plan', capability: { low: 1, medium: 1, high: 1, xhigh: 1, max: 1 } },
+      sonnet: { billing: 'plan', input: 1, capability: { low: 2.5, medium: 2.5, high: 2.5, xhigh: 2.5, max: 2.5 } },
+      opus: { billing: 'credits', input: 1, capability: { low: 2.5, medium: 2.5, high: 2.5, xhigh: 2.5, max: 2.5 } },
+      fable: { billing: 'credits', input: 3000, capability: { low: 3, medium: 3, high: 3, xhigh: 3, max: 3 } },
+    },
+  });
+  h.settings({ availableModels: ['sonnet', 'opus', 'fable'] });
+  await turn(h, 'cash-capped-plan-fallback');
+  const { alt } = readDecisions(h.preferences.get(`${DECISIONS_PREFIX}s1`)).rows.find((row) => row.kind === 'start');
+  assert.equal(alt.outcome, 'cash-capped');
+  assert.equal(alt.targetReason, 'plan-equivalent');
+  assert.equal(alt.route, 'sonnet@low');
+  const trace = traceOf(h);
+  const table = replayTable(trace);
+  assert.deepEqual(table.mismatches, []);
+  const auto = replayAuto(trace, table.rows);
+  assert.equal(auto.at(-1).pair.model, 'claude-sonnet-5-5');
+});
+
+test('shadow continuation records the progress-origin downgrade veto without replacing operation facts', async () => {
+  const h = await shadowSession({ policy: { downgradeVotes: 1, minDwellRequests: 0 } });
+  await turn(h, 'goal');
+  const notification = '<task-notification><status>completed</status></task-notification>';
+  answering(h, LOW);
+  await h.submit({ text: notification, origin: { kind: 'task-notification' }, wait: false }, () =>
+    h.event('turn.start', { turnId: 'progress', text: notification }),
+  );
+  const history = [user('A task.'), assistant('Working.')];
+  h.messages(async () => [...history, user(notification)]);
+  await drain(h.step({ ...step, turnId: 'progress', messageCount: 3 }));
+  h.messages(async () => [...history, user(notification), assistant('Still working.')]);
+  await drain(h.step({ ...step, turnId: 'progress', index: 1, messageCount: 4 }));
+  await h.event('turn.complete', { turnId: 'progress' });
+  const trace = traceOf(h);
+  const continuation = trace.events.flatMap((event) => event.operations ?? []).find((op) => op.kind === 'continue');
+  assert.equal(continuation.progress, true);
+  assert.equal(continuation.facts?.progress, undefined);
+  assert.equal(continuation.effort, 'medium');
 });

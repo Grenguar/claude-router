@@ -26,6 +26,7 @@ import {
   activeClassifier,
   CLASSIFY,
   DEFAULTS,
+  EFFORTS,
   editActivity,
   effectiveRoutes,
   loadConfig,
@@ -76,6 +77,8 @@ import {
   unavailableReason,
   unpricedLine,
 } from '../lib/display.mjs';
+import { bindEffort } from '../lib/effort-override.mjs';
+import { effortRoute } from '../lib/effort-route.mjs';
 import { applyBundledEvidence, applyEvidenceOverlay, parseEvidenceOverlay } from '../lib/evidence-apply.mjs';
 import {
   clip,
@@ -83,6 +86,7 @@ import {
   hasImages,
   historySignature,
   observedActivity,
+  observedActivityBoundary,
   progressEvidence,
   promptIndex,
   routingBucket,
@@ -169,6 +173,8 @@ import {
   economicConfig,
   emptyLoop,
   hasRoutedDecision,
+  historyCompatible,
+  invalidateChangedRouteCheckpoint,
   isModelAllowed,
   isNativeFallback,
   isSameModel,
@@ -180,7 +186,9 @@ import {
   resetHistory,
   selectableModels,
   servesOneTurn,
+  withHistoryCursor,
 } from '../lib/route.mjs';
+import { routeEvidence } from '../lib/route-evidence.mjs';
 import { LINE_MODES, lineId, lineModeOf, lineOf, routeOf, showsLine } from '../lib/route-line.mjs';
 import {
   compareModels,
@@ -217,6 +225,7 @@ import {
   healthOf,
   initialView,
   responseMetrics,
+  routeSnapshot,
   switchView,
 } from '../lib/view.mjs';
 
@@ -311,6 +320,8 @@ function createRouter(options) {
     lastRoute: null,
     // The model of the last main request sent: the one an API error that ends the turn failed on (holdFailedModel).
     lastRequested: /** @type {string | null} */ (null),
+    lastServedEffort: /** @type {{model:string, effort:string | number | null} | null} */ (null),
+    firstEffort: /** @type {{turnId:string, effort:string | number | null} | null} */ (null),
     // The latest main turn's id: `StopFailure` carries none, and its failure row belongs to that turn.
     mainTurnId: /** @type {string | null} */ (null),
     // The main turn whose API error held something, and the main turn that completed on an error: the engine raises
@@ -520,6 +531,7 @@ function addTrace(router, e, event) {
   }
 }
 
+/** @param {any[] | null} messages */
 function traceOp(router, e, cfg, kind, input, selected, messages = null) {
   try {
     if (cfg.routingEngine !== 'shadow' || !router.trace || router.config.routingEngine !== 'shadow') return;
@@ -529,7 +541,11 @@ function traceOp(router, e, cfg, kind, input, selected, messages = null) {
       traceOperation(
         kind,
         input.now ?? Date.now(),
-        { ...input, taskProgress: messages ? progressEvidence(messages) : null },
+        {
+          ...input,
+          taskProgress: messages ? progressEvidence(messages) : null,
+          cursorUsed: Boolean(messages && selected?.historyCursor === messages.length),
+        },
         selected,
       ),
     );
@@ -1535,6 +1551,9 @@ async function changeMode($, router, mode) {
   await updateView($, router, {
     mode,
     pendingPin: null,
+    pendingEffort: null,
+    routeSnapshot: null,
+    routeDetails: false,
     phase: view.phase === 'unavailable' ? 'unavailable' : mode === 'manual' ? 'manual' : 'ready',
     reason: mode === 'manual' ? 'routing off' : 'ready',
   });
@@ -1549,9 +1568,41 @@ async function setPin($, router, tier) {
   const mode = await modeOf($, router, view.mode);
   if (mode === 'manual') return 'Routing is off. Turn routing on before pinning a turn.';
   router.pinPresses += 1;
-  await updateView($, router, { pendingPin: tier });
+  await updateView($, router, { pendingPin: tier, pendingEffort: null });
   if (router.config.routingEngine === 'shadow') traceControl(router);
   return `${tier} pinned for the next turn and its tool continuations.`;
+}
+
+async function setEffort($, router, value) {
+  if (!['up', 'down', 'cancel'].includes(value)) return 'Choose effort up, down, or cancel.';
+  const view = router.view ?? (await readView($, router));
+  if (value === 'cancel') {
+    if (!view.pendingEffort) return 'No pending effort change.';
+    if ([...router.turnPins.values()].includes(router.pinPresses)) return 'The effort change is already being applied.';
+    router.pinPresses += 1;
+    await updateView($, router, { pendingEffort: null });
+    return 'Pending effort change cancelled.';
+  }
+  if (view.phase === 'unavailable') return unavailableText(view);
+  if ((await modeOf($, router, view.mode)) === 'manual')
+    return 'Routing is off. Turn routing on before changing effort.';
+  const served = router.lastServedEffort;
+  if (!served) return 'Cannot change effort: no matched served response yet.';
+  const matches = Object.values(router.config.models).filter(
+    (model) => isSameModel(model.id, served.model) || isSameModel(served.model, model.id),
+  );
+  if (matches.length !== 1) return 'Cannot change effort: the served model is missing or ambiguous in the catalog.';
+  if (
+    typeof served.effort !== 'string' ||
+    !EFFORTS.includes(served.effort) ||
+    !matches[0].efforts.includes(served.effort)
+  )
+    return 'Cannot change effort: the served effort is missing or unsupported.';
+  const bound = bindEffort(router.config, served, value);
+  if (!bound) return 'Cannot change effort: already at the end of the supported effort range.';
+  router.pinPresses += 1;
+  await updateView($, router, { pendingPin: null, pendingEffort: bound });
+  return bound;
 }
 
 // What each word of the SUBCOMMANDS table does: a switch, since the engine reads `$` only where it is passed to a
@@ -1580,6 +1631,15 @@ async function runSubcommand($, router, action, value) {
       return { text: holdsText(router.config, await readHolds($, router), Date.now()) };
     case 'release':
       return { text: await releaseCommand($, router, value) };
+    case 'effort': {
+      const result = await setEffort($, router, value);
+      return {
+        text:
+          typeof result === 'string'
+            ? result
+            : `Next turn: ${modelName(result.id)} ${result.effort}; cache ${result.cache} (not a guarantee of a hit).`,
+      };
+    }
     case 'pin':
       return { text: TIERS.includes(value) ? await setPin($, router, value) : `Choose ${TIERS.join(', ')}.` };
     case 'mode':
@@ -1873,6 +1933,22 @@ async function contextOf($, loop) {
   }
 }
 
+function servedEffortMatches(router, turnId, request, response) {
+  const first = router.firstEffort;
+  return Boolean(
+    first?.turnId === turnId &&
+      first.effort === (request.effort ?? null) &&
+      response?.usage?.model &&
+      isSameModel(request.model, response.usage.model),
+  );
+}
+
+function rememberServedEffort(router, turnId, request, response) {
+  router.lastServedEffort = servedEffortMatches(router, turnId, request, response)
+    ? { model: response.usage.model, effort: request.effort ?? null }
+    : null;
+}
+
 async function* passMain($, e, next, previous, version, nativeModel, reason, router) {
   // A turn routing did not choose is a turn on another route: it ends the watch for escalations after a cheaper
   // activity move, including one a turn started before routing was turned off mid-turn.
@@ -1886,8 +1962,13 @@ async function* passMain($, e, next, previous, version, nativeModel, reason, rou
   await updateView($, router, {
     nativeModel,
     selectedModel: e.model,
+    actualModel: null,
+    routeSnapshot: reason === 'no-route-native' ? router.view?.routeSnapshot : null,
     effort: e.effort ?? null,
-    reason,
+    reason:
+      reason === 'no-route-native' && loop.decision?.reason === 'history-incompatible'
+        ? 'history-incompatible'
+        : reason,
     fallback: null,
     contextTokens: context.tokens,
     contextKnown: context.known,
@@ -1897,6 +1978,7 @@ async function* passMain($, e, next, previous, version, nativeModel, reason, rou
     traceRequest(router, e, turn, e, reason === 'manual' ? 'manual' : 'auto', loop);
   const response = yield* sendMain($, router, e, next, turn.config);
   if (!next.signal.aborted && (await $.session.id()) === sessionId) {
+    rememberServedEffort(router, e.turnId, e, response);
     const at = Date.now();
     const cfg = auto ? turn.config : router.config;
     let observed = observeResponse(cfg, loop, {
@@ -1909,7 +1991,12 @@ async function* passMain($, e, next, previous, version, nativeModel, reason, rou
     const suspends = ['no-route-native', 'native-fallback'].includes(reason);
     // An outage turn ran a model routing did not select, so it becomes auto's incumbent too. Its later steps stay the
     // outage's, so nothing is suspended.
-    if (auto && (suspends || reason === CLASSIFIER_OUTAGE))
+    if (
+      auto &&
+      (suspends ||
+        reason === CLASSIFIER_OUTAGE ||
+        (reason === 'effort-unavailable' && response.usage?.model && !isSameModel(e.model, response.usage.model)))
+    )
       observed = {
         ...observeAutoFallback(cfg, observed, {
           requestedModel: e.model,
@@ -2020,6 +2107,8 @@ function shadowProposal(
       planPressure: facts.planPressure,
       headroom: demand.headroom,
       escalation: demand.escalated,
+      keyword: Boolean(keyword),
+      recovery: demand.state.escalatedSignature != null && demand.state.turn <= demand.state.holdUntilTurn,
     });
     if (demand.escalated || demand.headroom) {
       demand.headroom = target.headroom;
@@ -2065,6 +2154,7 @@ function shadowProposal(
       maxUsd: target.estimate?.maxUsd,
       serve: shadowRoute(served.route),
       move: served.reason,
+      evidence: routeEvidence(candidates, target, live.facts),
       incumbentCap: candidates.find((candidate) => candidate.incumbent)?.capability,
       blocked,
       profile,
@@ -2075,15 +2165,58 @@ function shadowProposal(
   }
 }
 
-// One turn's classification and route, written to the loop at `loopVersion`: the loop and its new version, or null
-// when the turn was aborted, left the session or Auto, lost the write, or its transcript could not be read. `signal` is the step's: its abort cancels
-// the classifier call. The pin is the one in `view`, the view as the step read it; it is used up only once the route
-// is written, so a turn interrupted before then leaves it for the next.
+function shadowForEffort(step, router, loop, selected, input) {
+  if (input.effortOverride) return null;
+  return shadowProposal(step.configured, loop, selected, {
+    ...input,
+    mode: step.cfg.routingMode.mode,
+    offSwitches: router.offSwitches,
+  });
+}
+
+// Claim the generation before the write so cancel cannot acknowledge a request already being committed.
+async function writeTurnDecision($, router, turnId, selected, version, generation) {
+  if (generation !== null) router.turnPins.set(turnId, generation);
+  try {
+    const written = await $.state.set({ ...LOOP, id: 'main' }, selected, { ifVersion: version });
+    if (!written.isSet && router.turnPins.get(turnId) === generation) router.turnPins.delete(turnId);
+    return written;
+  } catch (error) {
+    if (generation !== null && router.turnPins.get(turnId) === generation) router.turnPins.delete(turnId);
+    throw error;
+  }
+}
+
+function pendingIntent(router, view) {
+  const { pendingPin, pendingEffort } = router.view ?? view;
+  return { pendingPin, pendingEffort, generation: router.pinPresses };
+}
+
+function warnUnratedCatalog($, router, cfg) {
+  // A catalog that declares no capability anywhere cannot rank candidates: every selection falls to the cheapest
+  // unknown. Say so once, so the degenerate order is never silent (2026-11-22-auto-holds-design.md).
+  if (
+    cfg.routingEngine === 'auto' &&
+    !router.capabilityNoticed &&
+    Object.values(cfg.models).every((model) => Object.keys(model.capability ?? {}).length === 0)
+  ) {
+    router.capabilityNoticed = true;
+    $.ui.toast('Auto cannot rank models: declare models.<alias>.capability; selection falls back to cheapest.');
+  }
+}
+
+function selectEffortOrRoute(cfg, loop, input, engineModel) {
+  if (input.effortOverride) return effortRoute(cfg, loop, { ...input, engineModel });
+  return cfg.routingEngine === 'auto' ? autoRoute(cfg, loop, { ...input, engineModel }) : chooseRoute(cfg, loop, input);
+}
+
+// One turn's classification and route, written to the loop at `loopVersion`. A queued pin or effort is consumed only
+// if this decision writes and its captured generation is still current.
 async function decideTurn($, router, e, signal, step) {
-  const { sessionId, view, loop, loopVersion, context, nativeModel, availableModels } = step;
+  const { sessionId, loop: initialLoop, loopVersion, context, nativeModel, availableModels } = step;
+  let loop = initialLoop;
   // A pin runs its tier's configured route: the routing mode moves only routes the router chooses.
-  const cfg = view.pendingPin && step.cfg.routingEngine !== 'auto' ? step.configured : step.cfg;
-  const ref = { ...LOOP, id: 'main' };
+  const cfg = step.intent.pendingPin && step.cfg.routingEngine !== 'auto' ? step.configured : step.cfg;
   const controller = new AbortController();
   const cancel = () => controller.abort();
   signal.addEventListener('abort', cancel, { once: true });
@@ -2091,8 +2224,8 @@ async function decideTurn($, router, e, signal, step) {
   router.turnControllers.set(e.turnId, controller);
   const live = async () => !controller.signal.aborted && (await $.session.id()) === sessionId;
   try {
-    const pin = view.pendingPin;
-    const pinPresses = router.pinPresses;
+    const { pendingPin: pin, pendingEffort: effortOverride, generation: pinPresses } = step.intent;
+    const explicit = Boolean(pin || effortOverride);
     const [credentials, messages] = await Promise.all([
       resolveCredentials(activeClassifier(cfg), (name) => settingOf($, router.options, name)),
       transcript($),
@@ -2102,6 +2235,8 @@ async function decideTurn($, router, e, signal, step) {
     validateGoal(router, e.turnId, messages);
     const origin = router.turnOrigins.get(e.turnId) ?? 'unknown';
     // A progress turn is the same task (sameTaskOf).
+    const { current, replacedHistory } = prepareTurnHistory(loop, messages);
+    loop = current;
     const promptFacts = stepFacts(cfg, router, loop, e, messages, context);
     const asked = progressInput(
       promptFacts,
@@ -2110,12 +2245,14 @@ async function decideTurn($, router, e, signal, step) {
     );
     await updateView($, router, {
       phase: 'choosing',
+      routeSnapshot: null,
+      routeDetails: false,
       activeTurnId: e.turnId,
       nativeModel,
       credentials: { ...router.view?.credentials, [cfg.classifier]: credentials.missing },
     });
     const adviceStarted = Date.now();
-    const result = pin
+    const result = explicit
       ? { advice: null, error: null }
       : await clientOf(router, cfg.classifier).ask({
           request: (url, init) => $.http.fetch(url, init),
@@ -2130,15 +2267,16 @@ async function decideTurn($, router, e, signal, step) {
           signal: controller.signal,
         });
     // The wait for advice alone, comparable with the activity probe's p95; the routing after it is not the classifier's.
-    const adviceMs = pin || !classifierTimed(result.error) ? null : Date.now() - adviceStarted;
+    const adviceMs = explicit || !classifierTimed(result.error) ? null : Date.now() - adviceStarted;
     if (controller.signal.aborted || (await $.session.id()) !== sessionId || (await modeOf($, router)) !== 'auto')
       return null;
     const previous = loop.decision;
+    // A keyword is read from a prompt a person or an agent sent, never from a progress report or a pinned turn.
+    const keyword = explicit || isProgressOrigin(origin) ? null : promptKeyword(router.prompts.get(e.turnId));
+    const accountHolds = await routingHoldsOf($, cfg, router);
+    if (explicit && router.pinPresses !== pinPresses) return { superseded: true };
     if (pin)
       router.turnConfigs.set(e.turnId, { config: { ...cfg, routingMode: step.cfg.routingMode }, configured: cfg });
-    // A keyword is read from a prompt a person or an agent sent, never from a progress report or a pinned turn.
-    const keyword = pin || isProgressOrigin(origin) ? null : promptKeyword(router.prompts.get(e.turnId));
-    const accountHolds = await routingHoldsOf($, cfg, router);
     const outage = adviceOutage(loop.noAdvice, result);
     const now = Date.now();
     const facts = { ...promptFacts, planPressure: pressureAt(cfg, context, now) };
@@ -2147,6 +2285,8 @@ async function decideTurn($, router, e, signal, step) {
       advice: result.advice,
       pin,
       keyword,
+      effortOverride,
+      replacedHistory,
       ownModel: outage.ownModel,
       configured: step.configured,
       nativeModel,
@@ -2156,43 +2296,23 @@ async function decideTurn($, router, e, signal, step) {
       now,
     };
     traceInput.held = heldIds(cfg, loop.held, accountHolds, traceInput.now);
-    const selected =
-      cfg.routingEngine === 'auto'
-        ? autoRoute(cfg, loop, { ...traceInput, engineModel: e.model })
-        : chooseRoute(cfg, loop, traceInput);
-    const alt = shadowProposal(step.configured, loop, selected, {
-      facts,
-      advice: result.advice,
-      pin,
-      keyword,
-      nativeModel,
-      contextKnown: context.known,
-      availableModels,
-      accountHolds: traceInput.accountHolds,
-      now,
-      mode: step.cfg.routingMode.mode,
-      offSwitches: router.offSwitches,
-    });
+    let evidence;
+    const input = {
+      ...traceInput,
+      onEvidence: (value) => {
+        evidence = value;
+      },
+    };
+    const selected = invalidateChangedRouteCheckpoint(selectEffortOrRoute(cfg, loop, input, e.model));
+    const alt = shadowForEffort(step, router, loop, selected, traceInput);
     selected.engineModel = e.model;
-    selected.noAdvice = outage.streak;
-    const written = await $.state.set(ref, selected, { ifVersion: loopVersion });
-    // The written route serves the turn's next steps, even if an abort lands now.
-    if (written.isSet && pin) router.turnPins.set(e.turnId, pinPresses);
+    selected.noAdvice = effortOverride ? loop.noAdvice : outage.streak;
+    const written = await writeTurnDecision($, router, e.turnId, selected, loopVersion, explicit ? pinPresses : null);
     // Manual, /clear and turn completion abort the controller; one may land during the write.
     if (!written.isSet || controller.signal.aborted) return null;
     if (cfg.routingEngine === 'shadow') traceOp(router, e, cfg, 'choose', traceInput, selected, messages);
-    // A catalog that declares no capability anywhere cannot rank candidates: every selection falls to the cheapest
-    // unknown. Say so once, so the degenerate order is never silent (2026-11-22-auto-holds-design.md).
-    if (
-      cfg.routingEngine === 'auto' &&
-      !router.capabilityNoticed &&
-      Object.values(cfg.models).every((model) => Object.keys(model.capability ?? {}).length === 0)
-    ) {
-      // biome-ignore lint/nursery/useAtomicUpdates: a one-time notice flag, raced at worst into a second toast
-      router.capabilityNoticed = true;
-      $.ui.toast('Auto cannot rank models: declare models.<alias>.capability; selection falls back to cheapest.');
-    }
-    rememberGoal(router, e.turnId, result.advice, cfg.policy.continuationMass, messages);
+    warnUnratedCatalog($, router, cfg);
+    rememberGoal(router, e.turnId, result.advice, cfg.policy.continuationMass, current.checkpointPrefix);
     // Every hold, a due one too: routing may try that account, while the pane still lists it and offers its Release.
     const holds = { accounts: await accountHoldsOf($, cfg, router), models: selected.held ?? {} };
     if (previous?.model && previous.model !== selected.decision.model && !selected.decision.pinned)
@@ -2268,6 +2388,7 @@ async function decideTurn($, router, e, signal, step) {
       // The session's mode, not this turn's: a `/router mode` sent while the classifier answered names the next turn.
       routingMode: await routingModeOf($, router),
       selectedModel: selected.decision.model,
+      routeSnapshot: routeSnapshot(cfg.routingEngine, selected.decision, evidence, alt),
       actualModel: null,
       tier: selected.decision.tier,
       effort: selected.decision.effort,
@@ -2332,28 +2453,34 @@ const activityLabel = (cfg, decision) => (cfg.activityRouting === 'on' ? (decisi
 // A tool continuation whose turn shows stronger work than its route was chosen for moves up once (observedMove). Only
 // tool calls after the last applied review count (`loop.observedFrom`): the review judged the ones before. The
 // transcript is read only when some activity's route at this tier is stronger than the running one.
-async function moveOnObserved($, router, cfg, loop, e, context) {
+async function moveOnObserved($, router, cfg, loop, e, context, nativeModel) {
   if (cfg.routingEngine === 'auto' || !canMoveUp(cfg, loop.decision, e.effort)) return loop;
   const messages = await transcript($);
   if (!messages) return loop;
-  const facts = stepFacts(cfg, router, loop, e, messages, context);
+  const currentLoop = withHistoryCursor(loop, messages.length);
+  const facts = stepFacts(cfg, router, currentLoop, e, messages, context);
   const observed = routingBucket(
-    observedActivity(messages, Math.max(promptIndex(messages), (loop.observedFrom ?? 0) - 1)),
+    observedActivity(
+      messages,
+      observedActivityBoundary(promptIndex(messages), currentLoop.observedFrom) ?? messages.length,
+    ),
   );
   const observedHolds = await routingHoldsOf($, cfg, router);
   const now = Date.now();
   const traceInput = {
     observed,
+    nativeModel,
     facts,
     contextKnown: context.known,
     accountHolds: observedHolds,
     // The holds in force for this move, recorded so replay reaches the same conclusion the live turn did.
-    held: heldAsSeen(heldIds(cfg, loop.held, observedHolds, now), loop.resolutions),
+    held: heldAsSeen(heldIds(cfg, currentLoop.held, observedHolds, now), currentLoop.resolutions),
     now,
   };
-  const moved = observedMove(cfg, loop, traceInput);
+  const moved = observedMove(cfg, currentLoop, traceInput);
   if (cfg.routingEngine === 'shadow') traceOp(router, e, cfg, 'observed', traceInput, moved, messages);
-  if (moved === loop) return loop;
+  if (moved === currentLoop) return currentLoop;
+  moved.checkpointPrefix = { count: messages.length, signature: historySignature(messages) };
   addDecision(
     router,
     e.turnId,
@@ -2367,14 +2494,14 @@ async function moveOnObserved($, router, cfg, loop, e, context) {
       facts,
     }),
   );
-  $.ui.toast(switchToast(cfg, loop.decision, moved.decision, moved.decision.estimate));
+  $.ui.toast(switchToast(cfg, currentLoop.decision, moved.decision, moved.decision.estimate));
   // Replies from here on are labelled with the moved activity; the classifier's answer stays as recorded.
   const turn = router.turnActivities.get(e.turnId);
   if (turn) router.turnActivities.set(e.turnId, { ...turn, label: moved.decision.activity });
   await updateView($, router, {
     estimate: moved.decision.estimate ?? null,
     comparison: null,
-    ...switchView(loop.decision, moved.decision, activityLabel(cfg, moved.decision), Date.now()),
+    ...switchView(currentLoop.decision, moved.decision, activityLabel(cfg, moved.decision), Date.now()),
   });
   return moved;
 }
@@ -2383,7 +2510,7 @@ async function moveOnObserved($, router, cfg, loop, e, context) {
 // never waits for it. The answer applies at the first step after it arrives, as a decision on the same task
 // (sameTaskOf), so the tier and the activity can move either way: up on the usual votes, down only past the dwell and a
 // checkpoint (completedSince). Pinned turns and a native fallback are left alone; a failed read or ask changes nothing.
-async function reviewMidTurn($, router, cfg, loop, e, { context, nativeModel, availableModels }) {
+async function reviewMidTurn($, router, cfg, loop, e, { context, nativeModel, availableModels }, assessment) {
   const review = router.reviews.get(e.turnId);
   if (review?.answer) {
     router.reviews.delete(e.turnId);
@@ -2397,8 +2524,9 @@ async function reviewMidTurn($, router, cfg, loop, e, { context, nativeModel, av
       messages.length === review.observedUpTo ? review.answer.advice : { ...review.answer.advice, phase: null };
     const reviewHolds = await routingHoldsOf($, cfg, router);
     const now = Date.now();
+    const currentLoop = withHistoryCursor(loop, messages.length);
     const facts = {
-      ...stepFacts(cfg, router, loop, e, messages, context),
+      ...stepFacts(cfg, router, currentLoop, e, messages, context),
       midTurn: true,
       planPressure: pressureAt(cfg, context, now),
     };
@@ -2412,13 +2540,17 @@ async function reviewMidTurn($, router, cfg, loop, e, { context, nativeModel, av
       accountHolds: reviewHolds,
       now,
     };
-    traceInput.held = heldIds(cfg, loop.held, reviewHolds, traceInput.now);
+    traceInput.held = heldIds(cfg, currentLoop.held, reviewHolds, traceInput.now);
     const selected =
-      cfg.routingEngine === 'auto' ? autoRoute(cfg, loop, traceInput) : chooseRoute(cfg, loop, traceInput);
+      cfg.routingEngine === 'auto'
+        ? autoRoute(cfg, currentLoop, traceInput)
+        : chooseRoute(cfg, currentLoop, traceInput);
     if (cfg.routingEngine === 'shadow') traceOp(router, e, cfg, 'choose', traceInput, selected, messages);
     const previous = loop.decision;
+    if (previous && (previous.model !== selected.decision.model || previous.effort !== selected.decision.effort))
+      selected.checkpointPrefix = { count: messages.length, signature: historySignature(messages) };
     const configured = router.turnConfigs.get(e.turnId)?.configured ?? router.config;
-    const alt = shadowProposal(configured, loop, selected, {
+    const alt = shadowProposal(configured, currentLoop, selected, {
       facts,
       advice,
       pin: null,
@@ -2432,6 +2564,7 @@ async function reviewMidTurn($, router, cfg, loop, e, { context, nativeModel, av
       mode: cfg.routingMode?.mode ?? DEFAULTS.mode,
       offSwitches: router.offSwitches,
     });
+    assessment.alt = alt;
     addDecision(
       router,
       e.turnId,
@@ -2748,6 +2881,18 @@ async function startTurn($, router, e) {
   }
 }
 
+// A rewind into a different branch need not reduce the engine count. Retain no transcript text,
+// and check only at turn boundaries, using the normalized snapshot already read for the decision.
+function prepareTurnHistory(loop, messages) {
+  const prior = loop.checkpointPrefix;
+  const replacedHistory = Boolean(prior && historySignature(messages, prior.count) !== prior.signature);
+  const current = withHistoryCursor(replacedHistory ? resetHistory(loop) : loop, messages.length);
+  const prompt = promptIndex(messages);
+  current.observedFrom = prompt >= 0 ? prompt + 1 : null;
+  current.checkpointPrefix = { count: messages.length, signature: historySignature(messages) };
+  return { current, replacedHistory };
+}
+
 function validateGoal(router, turnId, messages) {
   const pending = router.turnGoals.get(turnId);
   const record = pending?.previousRecord;
@@ -2761,7 +2906,7 @@ function validateGoal(router, turnId, messages) {
   router.turnGoals.set(turnId, { ...pending, previous: null, previousRecord: null, goal: null });
 }
 
-function rememberGoal(router, turnId, advice, threshold, messages) {
+function rememberGoal(router, turnId, advice, threshold, prefix) {
   const pending = router.turnGoals.get(turnId);
   if (!pending?.candidate || router.goalTurnId !== turnId) return;
   const text = continuedGoal(pending.previous, pending.candidate, advice?.continuation, threshold);
@@ -2772,8 +2917,8 @@ function rememberGoal(router, turnId, advice, threshold, messages) {
       : {
           sessionId: pending.sessionId,
           text,
-          prefixCount: messages.length,
-          prefix: historySignature(messages),
+          prefixCount: prefix.count,
+          prefix: prefix.signature,
         }
     : null;
   router.turnGoals.set(turnId, { ...pending, goal: text });
@@ -3511,6 +3656,12 @@ function paneActions($, router, view) {
       await updateView($, router, { notice: await setPin($, router, tier) });
     },
     unpin: () => updateView($, router, { pendingPin: null, notice: null }),
+    effort: async (value) => {
+      const result = await setEffort($, router, value);
+      // A queued change already has a live indicator. A static success notice would outlast it.
+      await updateView($, router, { notice: typeof result === 'string' ? result : null });
+    },
+    routeDetails: () => updateView($, router, { routeDetails: !(router.view ?? view).routeDetails }),
     ...keyActions($, router, view),
     copyPath: async (press) => {
       await $.ui.copy({ text: router.config.nativePath, surface: press?.surface });
@@ -3683,6 +3834,8 @@ function paneActions($, router, view) {
 // The session's turns, open run and running agents end with it; the view starts the next session from the counts kept
 // across sessions.
 async function endSession($, router) {
+  router.lastServedEffort = null;
+  router.firstEffort = null;
   for (const controller of router.controllers) controller.abort();
   router.decisions.clear();
   clearGoal(router);
@@ -3886,8 +4039,10 @@ async function* sendRouted($, router, e, next, step) {
   const pinPresses = router.turnPins.get(e.turnId);
   if (pinPresses !== undefined) {
     router.turnPins.delete(e.turnId);
-    if (pinPresses === router.pinPresses) await updateView($, router, { pendingPin: null });
+    if (pinPresses === router.pinPresses) await updateView($, router, { pendingPin: null, pendingEffort: null });
   }
+  if (loop.decision.reason === 'effort-unavailable')
+    return yield* passMain($, e, next, loop, loopVersion, nativeModel, 'effort-unavailable', router);
   // An outage turn, and an auto decision without a route, send the step as Claude Code built it.
   const outage = loop.decision.reason === CLASSIFIER_OUTAGE;
   if (outage || (cfg.routingEngine === 'auto' && !loop.decision.route)) {
@@ -3914,7 +4069,10 @@ async function* sendRouted($, router, e, next, step) {
   // biome-ignore lint/nursery/useAtomicUpdates: the request sent last names the model, whatever ran before it
   router.lastRequested = request.model;
   // `auto` keeps a failed step as it is: its turn ends, and the failure holds what it names.
-  const probation = cfg.routingEngine === 'auto' ? null : probationOf(router, cfg, loop, request.model, Date.now());
+  const probation =
+    cfg.routingEngine === 'auto' || loop.decision.effortOverride
+      ? null
+      : probationOf(router, cfg, loop, request.model, Date.now());
   // Only a request on probation can be sent again, so only its failure's items are held back.
   const withheld = probation ? /** @type {unknown[]} */ ([]) : null;
   let response = yield* sendMain($, router, request, next, cfg, withheld);
@@ -3946,15 +4104,17 @@ async function* sendRouted($, router, e, next, step) {
   }
   // Not sent again: the failure stands as Claude Code reported it.
   if (withheld?.length) yield* withheld.splice(0);
-  if (!next.signal.aborted && (await $.session.id()) === sessionId)
+  if (!next.signal.aborted && (await $.session.id()) === sessionId) {
+    rememberServedEffort(router, e.turnId, request, response);
     await observeRouted($, router, { turnId: e.turnId, cfg, loop, loopVersion, request, response, nativeModel });
+  }
   // A traced request stopped before its reply is recorded as unanswered when the turn is written (settleTrace). One
   // stopped before it was traced, or answered under another session, leaves the trace short of what routing did.
   else if (cfg.routingEngine === 'shadow' && !(traced && next.signal.aborted)) router.trace?.reasons.add('aborted');
   return response;
 }
 
-function resetEngine(router, cfg, configured, model, messageCount, previous) {
+function resetEngine(router, cfg, configured, model, previous) {
   let loop = previous;
   // Engine state is incompatible, but physical cache/usage observations remain valid across engine changes.
   if ((cfg.routingEngine === 'auto' || loop.activeEngine === 'auto') && loop.activeEngine !== cfg.routingEngine) {
@@ -3969,7 +4129,7 @@ function resetEngine(router, cfg, configured, model, messageCount, previous) {
       decision: null,
       suspended: false,
       reviewedAt: loop.requests,
-      observedFrom: messageCount,
+      observedFrom: null,
       auto: null,
       shadow: undefined,
       generation: loop.generation + 1,
@@ -3985,6 +4145,7 @@ function resetEngine(router, cfg, configured, model, messageCount, previous) {
 async function continueAuto($, router, cfg, prior, e, context, traceInput) {
   let loop = prior;
   const messages = await transcript($);
+  if (messages) loop = withHistoryCursor(loop, messages.length);
   const now = Date.now();
   const facts = {
     ...stepFacts(cfg, router, loop, e, messages ?? [], context),
@@ -3994,10 +4155,17 @@ async function continueAuto($, router, cfg, prior, e, context, traceInput) {
   // An unreadable transcript cannot establish that an image-ineligible request is safe.
   facts.hasImages = messages ? hasImages(messages) : true;
   const observed = messages
-    ? routingBucket(observedActivity(messages, Math.max(promptIndex(messages), (loop.observedFrom ?? 0) - 1)))
+    ? routingBucket(
+        observedActivity(
+          messages,
+          observedActivityBoundary(promptIndex(messages), loop.observedFrom) ?? messages.length,
+        ),
+      )
     : null;
   const previous = loop.decision;
   loop = autoRoute(cfg, loop, { ...traceInput, facts, now }, { continuation: true, observed });
+  if (messages && previous && (previous.model !== loop.decision.model || previous.effort !== loop.decision.effort))
+    loop.checkpointPrefix = { count: messages.length, signature: historySignature(messages) };
   if (JSON.stringify(previous.auto) !== JSON.stringify(loop.decision.auto))
     addDecision(
       router,
@@ -4015,20 +4183,41 @@ async function continueAuto($, router, cfg, prior, e, context, traceInput) {
   return loop;
 }
 
-async function traceContinuation($, router, cfg, loop, e, traceInput) {
+async function traceContinuation($, router, cfg, loop, e, traceInput, knownMessages = undefined) {
   if (cfg.routingEngine === 'shadow') {
     // Replay's incumbent may differ from the table's: retain unconditional modality and checkpoint evidence.
     // Failure stays unknown, never a false assertion that the hypothetical route can accept this history.
     let replayMessages;
     let actualHasImages = null;
     try {
-      replayMessages = await transcript($);
+      replayMessages = knownMessages === undefined ? await transcript($) : knownMessages;
       if (replayMessages) actualHasImages = hasImages(replayMessages);
     } catch {
       replayMessages = null;
     }
-    traceOp(router, e, cfg, 'continue', { ...traceInput, actualHasImages }, loop, replayMessages);
+    traceOp(
+      router,
+      e,
+      cfg,
+      'continue',
+      {
+        ...traceInput,
+        progress: isProgressOrigin(router.turnOrigins.get(e.turnId)),
+        actualHasImages,
+      },
+      loop,
+      replayMessages,
+    );
   }
+}
+
+// A superseded explicit choice skipped classification. Resolve its replacement once; never cast a second vote.
+async function decideCurrentIntent($, router, e, signal, step) {
+  const first = await decideTurn($, router, e, signal, step);
+  if (!first?.superseded) return first;
+  if (signal.aborted || (await $.session.id()) !== step.sessionId) return null;
+  const next = await decideTurn($, router, e, signal, { ...step, intent: pendingIntent(router, step.intent) });
+  return next?.superseded ? null : next;
 }
 
 // The turn's decision, made once for the steps that wait on it. Only a route serves the turn's later steps: a decision
@@ -4038,7 +4227,7 @@ function decisionOf($, router, e, signal, step) {
   const key = `${step.sessionId}:${e.turnId}:${step.loop.generation}`;
   const held = router.decisions.get(key);
   if (held) return held;
-  const job = decideTurn($, router, e, signal, step);
+  const job = decideCurrentIntent($, router, e, signal, step);
   const forget = () => {
     if (router.decisions.get(key) === job) router.decisions.delete(key);
   };
@@ -4082,6 +4271,80 @@ async function rememberStepMode($, router, e, saved, sessionId, mode) {
   });
 }
 
+async function continueMain($, router, cfg, prior, e, context, nativeModel, availableModels) {
+  let loop = prior;
+  const assessment = { alt: null, evidence: null };
+  // A review answer applies first, so tool calls made after its snapshot can still move the route up.
+  if (!loop.decision.effortOverride) {
+    loop = await reviewMidTurn($, router, cfg, loop, e, { context, nativeModel, availableModels }, assessment);
+    loop = await moveOnObserved($, router, cfg, loop, e, context, nativeModel);
+  }
+  const stepHolds = await routingHoldsOf($, cfg, router);
+  const effortMessages =
+    cfg.routingEngine === 'shadow' && loop.decision.effortOverride ? await transcript($) : undefined;
+  if (effortMessages) loop = withHistoryCursor(loop, effortMessages.length);
+  const images =
+    (cfg.routingEngine === 'auto' && !loop.decision.effortOverride) || loop.decision.reason === 'effort-unavailable'
+      ? false
+      : effortMessages !== undefined && modelSpec(cfg, loop.decision.model)?.imageInput === false
+        ? effortMessages === null || hasImages(effortMessages)
+        : await imagesOf($, cfg, loop.decision);
+  const now = Date.now();
+  const traceInput = {
+    hasImages: images,
+    planPressure: cfg.routingEngine === 'shadow' && planPressure(cfg, context, now),
+    nativeModel,
+    contextTokens: context.tokens,
+    contextKnown: context.known,
+    availableModels,
+    effort: e.effort,
+    accountHolds: stepHolds,
+    now,
+  };
+  traceInput.held = heldIds(cfg, loop.held, stepHolds, traceInput.now);
+  if (loop.decision.effortOverride) {
+    const facts = {
+      ...(cfg.routingEngine === 'shadow'
+        ? stepFacts(cfg, router, loop, e, effortMessages ?? [], context)
+        : {
+            turnKey: e.turnId,
+            effort: e.effort ?? null,
+            contextTokens: context.tokens,
+            historyMeasured: loop.historyMeasured !== false,
+            models: loop.models,
+            lastRequest: loop.lastRequest,
+          }),
+      midTurn: true,
+      hasImages: images,
+    };
+    traceInput.facts = facts;
+    traceInput.effortOverride = loop.decision.effortOverride;
+    traceInput.engineModel = e.model;
+    loop = effortRoute(cfg, loop, traceInput);
+  } else
+    loop =
+      cfg.routingEngine === 'auto'
+        ? await continueAuto($, router, cfg, loop, e, context, {
+            ...traceInput,
+            onEvidence: (value) => {
+              assessment.evidence = value;
+            },
+          })
+        : continueRoute(cfg, loop, traceInput);
+  await traceContinuation($, router, cfg, loop, e, traceInput, effortMessages);
+  await updateView($, router, {
+    ...continuationView(cfg, loop.decision, context),
+    routeSnapshot: routeSnapshot(cfg.routingEngine, loop.decision, assessment.evidence, assessment.alt),
+  });
+  return loop;
+}
+
+function clearUntrustedObserved(loop, loaded, turnId) {
+  return loop.turnId !== turnId || (loaded && !Object.hasOwn(loaded, 'historyCursor'))
+    ? { ...loop, observedFrom: null }
+    : loop;
+}
+
 async function* mainStep($, router, e, next) {
   // A main request goes out as Claude Code built it unless sendRouted routes it, so its model is the one a failure
   // holds (holdFailedModel) until sendRouted names another.
@@ -4103,7 +4366,8 @@ async function* mainStep($, router, e, next) {
   let loopVersion = loaded.version;
   // The session's model names its tier in the configured routes: a mode's table can run it at another tier.
   let loop = prepareLoop(loaded.value ?? emptyLoop(turn.configured, e.model), e.messageCount);
-  loop = resetEngine(router, cfg, turn.configured, e.model, e.messageCount, loop);
+  loop = clearUntrustedObserved(loop, loaded.value, e.turnId);
+  loop = resetEngine(router, cfg, turn.configured, e.model, loop);
   if (loaded.value && loop.generation !== loaded.value.generation) clearGoal(router);
   if (cfg.routingEngine === 'shadow' && router.config.routingEngine === 'shadow') {
     await ensureTrace($, router, e, turn, loop, Boolean(loaded.value), freshTrace);
@@ -4125,9 +4389,11 @@ async function* mainStep($, router, e, next) {
   }
   const availableModels = settings.availableModels;
   if (loop.turnId !== e.turnId) {
+    // Pair the live pending choice with its generation at the decision boundary, after async settings reads.
+    const intent = pendingIntent(router, view);
     const selected = await decisionOf($, router, e, next.signal, {
       sessionId,
-      view,
+      intent,
       cfg,
       configured: turn.configured,
       loop,
@@ -4147,30 +4413,18 @@ async function* mainStep($, router, e, next) {
     loop = selected.loop;
     loopVersion = selected.version;
   } else if (loop.decision.reason !== CLASSIFIER_OUTAGE) {
-    // A review answer applies first, so tool calls made after its snapshot can still move the route up.
-    loop = await reviewMidTurn($, router, cfg, loop, e, { context, nativeModel, availableModels });
-    loop = await moveOnObserved($, router, cfg, loop, e, context);
-    const stepHolds = await routingHoldsOf($, cfg, router);
-    const images = cfg.routingEngine === 'auto' ? false : await imagesOf($, cfg, loop.decision);
-    const now = Date.now();
-    const traceInput = {
-      hasImages: images,
-      planPressure: cfg.routingEngine === 'shadow' && planPressure(cfg, context, now),
-      nativeModel,
-      contextTokens: context.tokens,
-      contextKnown: context.known,
-      availableModels,
-      effort: e.effort,
-      accountHolds: stepHolds,
-      now,
-    };
-    traceInput.held = heldIds(cfg, loop.held, stepHolds, traceInput.now);
-    loop =
-      cfg.routingEngine === 'auto'
-        ? await continueAuto($, router, cfg, loop, e, context, traceInput)
-        : continueRoute(cfg, loop, traceInput);
-    await traceContinuation($, router, cfg, loop, e, traceInput);
-    await updateView($, router, continuationView(cfg, loop.decision, context));
+    loop = await continueMain($, router, cfg, loop, e, context, nativeModel, availableModels);
+    const invalidated = invalidateChangedRouteCheckpoint(loop);
+    if (invalidated !== loop) {
+      if (next.signal.aborted || (await $.session.id()) !== sessionId) return yield* next(e);
+      const written = await $.state.set(ref, invalidated, { ifVersion: loopVersion });
+      if (!written.isSet) {
+        traceGap(router, cfg.routingEngine);
+        return yield* next(e);
+      }
+      loop = invalidated;
+      loopVersion = written.version;
+    }
   }
   if (
     cfg.routingEngine === 'auto' &&
@@ -4189,7 +4443,7 @@ async function initializeSession($, router) {
       await $.command.register({
         name: 'router',
         description:
-          'Open the Router pane, or switch routing: on, off, engine <table|shadow|auto>, pin <tier>, activities <mode>, mode <mode>, line <mode>; decisions [n] lists the last routing decisions; holds lists what is held out of routing, release <model|account> ends a hold.',
+          'Open the Router pane, or switch routing: on, off, engine <table|shadow|auto>, pin <tier>, effort <up|down|cancel>, activities <mode>, mode <mode>, line <mode>; decisions [n] lists the last routing decisions; holds lists what is held out of routing, release <model|account> ends a hold.',
         argumentHint: argumentHint(),
         immediate: true,
       });
@@ -4225,6 +4479,8 @@ async function initializeSession($, router) {
         : {}),
       ...(await startView($, router, model)),
       phase: gateway || !supported ? 'unavailable' : 'ready',
+      routeSnapshot: null,
+      routeDetails: false,
       error: startError(supported, gateway),
       ...(sameClassifier ? {} : CLEARED_READINGS),
       credentials: await credentialsOf($, router.options, router.config),
@@ -4594,7 +4850,10 @@ async function canRerun($, router) {
   if (!settings || (await routingOff($, router))) return false;
   const held = heldIds(config, models, accounts, Date.now());
   const free = (model) => !held.some((id) => isSameModel(id, model));
-  const usable = (model) => isModelAllowed(model, settings.availableModels, nativeModel) && free(model);
+  const usable = (model) =>
+    historyCompatible(config, nativeModel, model) &&
+    isModelAllowed(model, settings.availableModels, nativeModel) &&
+    free(model);
   if (config.routingEngine === 'auto') return Object.values(config.models).some((spec) => usable(spec.id));
   return free(nativeModel) || selectableModels(config, held).some(usable);
 }
@@ -4696,6 +4955,8 @@ async function startSession($, router, e) {
   router.traceOperations.clear();
   router.lastRoute = null;
   router.lastRequested = null;
+  router.lastServedEffort = null;
+  router.firstEffort = null;
   router.mainTurnId = null;
   router.failedTurn = null;
   router.erroredTurn = null;
@@ -4806,6 +5067,11 @@ export function register(on, options) {
     const send = async function* (request) {
       if (excluded(request)) throw blocked;
       sent = true;
+      // An unobserved pass-through must not leave an older reply available for an effort command.
+      if (!e.agentId) {
+        router.lastServedEffort = null;
+        if (request.index === 0) router.firstEffort = { turnId: e.turnId, effort: request.effort ?? null };
+      }
       return yield* next(request);
     };
     // The frozen policy is already authoritative if a state read fails before mainStep refreshes it.
@@ -4829,7 +5095,7 @@ export function register(on, options) {
         };
       }
       if (!e.agentId) traceGap(router, router.config.routingEngine);
-      return yield* next(e);
+      return yield* send(e);
     }
   });
 
@@ -4876,6 +5142,7 @@ export function register(on, options) {
         router.reviews.clear();
         router.decisions.clear();
       }
+      if (router.view?.routeSnapshot) await updateView($, router, { routeSnapshot: null, routeDetails: false });
     }
     return result;
   });

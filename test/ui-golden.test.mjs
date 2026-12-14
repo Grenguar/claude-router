@@ -391,6 +391,31 @@ const EXTRAS = {
   },
   'now-detail-none': { tab: 'now', usageDetail: true, history: [], comparison: null, estimate: null },
   'now-decisions': { tab: 'now', decisionRows: DECISIONS },
+  'now-auto': {
+    tab: 'now',
+    reason: 'downgrade-held',
+    estimate: null,
+    routeDetails: true,
+    pendingEffort: { id: 'claude-opus-5-5', effort: 'high', cache: 'shared' },
+    routeSnapshot: {
+      engine: 'auto',
+      route: 'haiku@high',
+      targetReason: null,
+      outcome: 'meets-demand',
+      demand: 1,
+      requirement: 1,
+      capability: 1,
+      move: 'downgrade-held',
+      dwellAllowed: true,
+      checkpoint: 'waiting',
+      candidates: [
+        { model: 'haiku', effort: 'high', capability: 1, billing: 'plan', target: true, reasons: [] },
+        { model: 'opus', effort: 'xhigh', capability: 3, billing: 'plan', incumbent: true, reasons: [] },
+        { model: 'fable', effort: 'high', capability: null, billing: 'plan', reasons: ['history-incompatible'] },
+      ],
+      omitted: 3,
+    },
+  },
   'now-lost': {
     tab: 'now',
     usageSession: emptyUsage(),
@@ -478,6 +503,7 @@ const EXTRAS = {
   'usage-unpriced-model': { tab: 'usage', usageSession: null, nativeModel: 'claude-unlisted-1' },
 };
 const OWN_CONFIG = {
+  'now-auto': { ...DEFAULTS, routingEngine: 'auto' },
   'now-held': CHAINED,
   'routes-fallbacks': CHAINED,
   'now-mixed-billing': MIXED_BILLING,

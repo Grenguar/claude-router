@@ -145,9 +145,11 @@ test('inside a turn a cheaper answer moves down only after the dwell and a passe
     const h = harness(JEV_KEY);
     h.model(model);
     answering(h, jevResponse('medium', MEDIUM), jevResponse('low', { low: 0.99, uncertain: 0.01 }));
-    h.messages(async () => [user('Fix it.'), bash('v', 'npm test'), ...(result ? [result] : [])]);
+    h.messages(async () => [user('Fix it.')]);
     await start(h);
-    await longTurn(h, model, 12);
+    await longTurn(h, model, 1);
+    h.messages(async () => [user('Fix it.'), bash('v', 'npm test'), ...(result ? [result] : [])]);
+    await longTurn(h, model, 12, 1);
     assert.equal(reviewed(h).at(-1), expected, name);
     if (!result || result.content[0].is_error) assert.equal(h.loop().decision.reason, 'downgrade-held', name);
   }
@@ -159,9 +161,11 @@ test('inside a turn a cheaper answer with its votes waits out the dwell, then mo
   h.files.set(CONFIG, JSON.stringify({ policy: { reviewEveryRequests: 1 } }));
   h.model(model);
   answering(h, jevResponse('medium', MEDIUM), jevResponse('low', { low: 0.99, uncertain: 0.01 }));
-  h.messages(async () => [user('Fix it.'), bash('v', 'npm test'), ran('v')]);
+  h.messages(async () => [user('Fix it.')]);
   await start(h);
-  await longTurn(h, model, 7);
+  await longTurn(h, model, 1);
+  h.messages(async () => [user('Fix it.'), bash('v', 'npm test'), ran('v')]);
+  await longTurn(h, model, 7, 1);
   assert.deepEqual([reviewed(h).at(-1), h.loop().decision.reason], ['claude-opus-5-5@medium', 'downgrade-held']);
   await longTurn(h, model, 12, 7);
   assert.equal(reviewed(h).at(-1), 'claude-haiku-5-5@high');
@@ -172,9 +176,11 @@ test('a review answer is decided on the checkpoint at the step it applies to, no
   const h = harness(JEV_KEY);
   h.model(model);
   answering(h, jevResponse('medium', MEDIUM), jevResponse('low', { low: 0.99, uncertain: 0.01 }));
-  h.messages(async () => [user('Fix it.'), bash('v', 'npm test'), ran('v')]);
+  h.messages(async () => [user('Fix it.')]);
   await start(h);
-  await longTurn(h, model, 10);
+  await longTurn(h, model, 1);
+  h.messages(async () => [user('Fix it.'), bash('v', 'npm test'), ran('v')]);
+  await longTurn(h, model, 10, 1);
   h.messages(async () => [user('Fix it.'), bash('v', 'npm test'), ran('v'), bash('w', 'npm test'), ran('w', true)]);
   await longTurn(h, model, 11, 10);
   assert.deepEqual([reviewed(h).at(-1), h.loop().decision.reason], ['claude-opus-5-5@medium', 'downgrade-held']);
@@ -185,6 +191,12 @@ test('an accepted cheaper activity is not undone by edits the review already saw
   const h = harness(JEV_KEY);
   h.model(model);
   answering(h, jevResponse('medium', MEDIUM, 0, { ops: 0.97, code: 0.03 }, 'execute'));
+  h.messages(async () => [user('Run the brief.')]);
+  await start(h);
+  await longTurn(h, model, 1);
+  h.messages(async () => [user('Run the brief.'), assistant('fixing', ['Edit']), toolResult('ok')]);
+  await longTurn(h, model, 2, 1);
+  assert.equal(h.loop().decision.model, 'claude-opus-5-5');
   h.messages(async () => [
     user('Run the brief.'),
     assistant('fixing', ['Edit']),
@@ -192,12 +204,31 @@ test('an accepted cheaper activity is not undone by edits the review already saw
     bash('v', 'npm test'),
     ran('v'),
   ]);
-  await start(h);
-  await longTurn(h, model, 14);
+  await longTurn(h, model, 14, 2);
   const routes = reviewed(h);
-  assert.deepEqual([routes[0], routes[1]], ['claude-haiku-5-5@high', 'claude-opus-5-5@medium']);
   assert.equal(routes.at(-1), 'claude-haiku-5-5@high');
   assert.equal(routes.lastIndexOf('claude-opus-5-5@medium') + 1, routes.indexOf('claude-haiku-5-5@high', 1));
+});
+
+test('a check before an activity switch cannot authorize a later downgrade', async () => {
+  const model = 'claude-opus-5-5';
+  const h = harness(JEV_KEY);
+  h.model(model);
+  answering(h, jevResponse('medium', MEDIUM, 0, { ops: 0.97, code: 0.03 }, 'execute'));
+  h.messages(async () => [user('Run the brief.')]);
+  await start(h);
+  await longTurn(h, model, 1);
+  h.messages(async () => [
+    user('Run the brief.'),
+    assistant('fixing', ['Edit']),
+    toolResult('ok'),
+    bash('v', 'npm test'),
+    ran('v'),
+  ]);
+  await longTurn(h, model, 14, 1);
+  const routes = reviewed(h);
+  assert.deepEqual([routes[0], routes[1]], ['claude-haiku-5-5@high', 'claude-opus-5-5@medium']);
+  assert.equal(routes.at(-1), 'claude-opus-5-5@medium');
 });
 
 test('an edit made after a review was asked moves the route up again once the review applies', async () => {

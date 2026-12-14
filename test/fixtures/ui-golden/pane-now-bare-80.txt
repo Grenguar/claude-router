@@ -44,7 +44,7 @@ Box flexDirection="column"
     " "
   Box borderColor="subtle" borderStyle="single" flexDirection="column" paddingX=1
     Text color="suggestion" weight="semibold"
-      "NEXT TURN"
+      "CURRENT ROUTE"
     Box
       Text
         "  "
@@ -54,11 +54,16 @@ Box flexDirection="column"
         "  "
       Text weight="semibold"
         "no response yet"
-    Text dimColor=true
-      "  pin next turn to a tier"
+    Text color="suggestion" weight="semibold"
+      "NEXT TURN"
     Box
-      Text
-        "    "
+      Text dimColor=true
+        "  Effort    "
+      Button key="effort-down" label="−"
+      Button key="effort-up" label="+"
+    Box
+      Text dimColor=true
+        "  Pin tier  "
       Select key="pin" options=[{"value":"none","label":"Pin to a tier"},{"value":"micro","label":"▂ Haiku·medium —"},{"value":"low","label":"▂▄ Haiku·high —"},{"value":"medium","label":"▂▄▆ Opus·medium —"},{"value":"high","label":"▂▄▆█ Opus·xhigh —"}] value="none"
     Text dimColor=true
       "    other models: /model, with routing off"

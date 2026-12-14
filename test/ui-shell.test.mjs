@@ -133,7 +133,7 @@ for (const surface of SURFACES) {
       byKey(last, 'discard-routing').props.onPress();
       assert.deepEqual(calls, [['saveRouting'], ['discardRouting']], tab);
       assert.equal(byKey(last, 'save-routing').props.hotkey, 's');
-      assert.equal(byKey(last, 'discard-routing').props.hotkey, 'd');
+      assert.equal(byKey(last, 'discard-routing').props.hotkey, tab === 'now' ? undefined : 'd');
     }
     const clean = shell(draw({}, surface));
     assert.notEqual(clean.at(-1).props.key, 'save-bar');

@@ -489,7 +489,7 @@ test('small recorded chain starts once and evolves table state through requests,
   await turn(h);
   await h.event('command.run', { command: 'router', args: 'pin high' });
   await h.event('turn.start', { turnId: 'pin', text: 'Synthetic task.' });
-  h.messages(async () => [user('first'), assistant('reply'), user('second')]);
+  h.messages(async () => [user('Synthetic task.'), assistant('reply'), user('second')]);
   await drain(h.step({ ...step, turnId: 'pin', messageCount: 3 }));
   await drain(h.step({ ...step, turnId: 'pin', index: 1, messageCount: 3 }));
   await h.event('turn.complete', { turnId: 'pin' });

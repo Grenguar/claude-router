@@ -12,10 +12,8 @@ Box flexDirection="column" key="router-band"
       " "
     Text weight="semibold"
       "Sonnet 5.5"
-    Text
-      " · xhigh"
     Text color="warning"
       " fallback"
     Text
       "  "
-    Button key="details" label="Router" plain=true
+    Button key="details" label="Router"

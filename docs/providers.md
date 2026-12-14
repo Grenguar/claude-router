@@ -180,7 +180,7 @@ The default Kimi ladder uses one model throughout, not a K2/K3 mixture.
 
 ### Kimi and history
 
-The Kimi preset sets `requiresOwnHistory: true` on `k3`. A model that reads only its own thinking history cannot take over a session that another model ran, and another model cannot take over its session. The router therefore:
+The Kimi preset sets `requiresOwnHistory: true` on `k3`. This is a strict native-session-history boundary, not a preference: the router does not switch the main conversation into or out of `k3` from a different physical model, in Table, Shadow or Auto. If no compatible route is eligible, normal no-route handling keeps Claude Code's request unless Auto excludes that native model; then the step stops without sending a request. A held route may use an ordinary stand-in only when that candidate is eligible and history-compatible; Router does not invent a cross-history substitute or retry the held model. It also:
 
 - rejects a `fallbacks` chain that holds `k3`, as source or target, together with another model;
 - never uses the nearest-tier rule to switch into or out of `k3` from another model when a model is held out.

@@ -117,7 +117,9 @@ test('bounded execute demand does not depend on table pricing, cache or a held a
         lastAt: Date.now(),
         ttl: '5m',
       };
-    await turn(h, 't2', 'Run the check.', 'composer');
+    await turn(h, 't2', 'Run the check.', 'composer', {
+      messages: [user('Implement it.'), assistant('done'), user('Run the check.')],
+    });
     const row = decisions(h)
       .rows.filter((r) => r.kind === 'start')
       .at(-1);
@@ -162,7 +164,8 @@ test('a shadow tier pin is one turn only and preserves unpinned demand evidence'
   await turn(h, 't1', 'First task.', 'composer');
   const before = structuredClone(h.loop().shadow.state);
   await h.event('command.run', { command: 'router', args: 'pin high' });
-  await turn(h, 't2', 'Pinned task.', 'composer');
+  const pinned = [user('First task.'), assistant('done'), user('Pinned task.')];
+  await turn(h, 't2', 'Pinned task.', 'composer', { messages: pinned });
   assert.equal(
     decisions(h)
       .rows.filter((r) => r.kind === 'start')
@@ -170,7 +173,7 @@ test('a shadow tier pin is one turn only and preserves unpinned demand evidence'
     3,
   );
   assert.deepEqual(h.loop().shadow.state, before);
-  await turn(h, 't3', 'Next task.', 'composer');
+  await turn(h, 't3', 'Next task.', 'composer', { messages: [...pinned, assistant('done'), user('Next task.')] });
   assert.match(
     decisions(h)
       .rows.filter((r) => r.kind === 'start')
@@ -208,7 +211,9 @@ test('a shadow failure cannot change the table route or poison its state', async
   await turn(h, 't1', 'First task.', 'composer');
   const saved = h.state.get('loops:main');
   saved.value.shadow.state.votes = null;
-  await turn(h, 't2', 'Next task.', 'composer');
+  await turn(h, 't2', 'Next task.', 'composer', {
+    messages: [user('First task.'), assistant('done'), user('Next task.')],
+  });
   assert.equal(h.requests.at(-1).model, 'claude-opus-5-5');
   assert.equal(h.loop().shadow, undefined);
   assert.equal(
@@ -227,7 +232,9 @@ test('shadow demand state resets when history generation changes', async () => {
   await turn(h, 't1', 'First task.', 'composer');
   const loop = h.state.get('loops:main').value;
   loop.generation += 1;
-  await turn(h, 't2', 'Next task.', 'composer');
+  await turn(h, 't2', 'Next task.', 'composer', {
+    messages: [user('First task.'), assistant('done'), user('Next task.')],
+  });
   assert.equal(h.loop().shadow.generation, loop.generation);
   assert.equal(h.loop().shadow.state.turn, 1);
 });

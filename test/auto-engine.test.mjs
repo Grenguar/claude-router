@@ -1641,3 +1641,156 @@ test('a cash-capped route leaves other outcomes alone', () => {
     assert.deepEqual([target.outcome, target.capped], [outcome, null], name);
   }
 });
+
+test('balanced below-demand fallback prefers an equivalent plan route independent of catalog order', () => {
+  const make = (order = ['a', 'credit', 'plan']) =>
+    config(
+      Object.fromEntries(
+        order.map((key) => [
+          key,
+          key === 'a'
+            ? model(1, 1)
+            : model(2.5, 2, {
+                billing: key === 'credit' ? 'credits' : 'plan',
+                capability: { default: 2.5 },
+              }),
+        ]),
+      ),
+    );
+  for (const order of [
+    ['a', 'credit', 'plan'],
+    ['plan', 'a', 'credit'],
+    ['credit', 'plan', 'a'],
+  ]) {
+    const cfg = make(order);
+    const result = run({ config: cfg, mode: 'balanced', state: initialAutoState({ demand: 3 }) });
+    assert.equal(result.target.outcome, 'declared-below-demand');
+    assert.equal(result.target.route.model, 'plan');
+  }
+});
+
+test('plan fallback requires known non-weaker capability for every activity and no greater upper estimate', () => {
+  const make = (planCapability, planInput = 2) =>
+    config({
+      a: model(1),
+      credit: model(2.5, 2, { billing: 'credits', capability: { default: 2.5 } }),
+      plan: model(2.5, planInput, { capability: planCapability }),
+    });
+  const choose = (cfg) =>
+    run({ config: cfg, mode: 'balanced', state: initialAutoState({ demand: 3 }) }).target.route.model;
+  assert.equal(choose(make({ default: { default: 2.5, code: 2 } })), 'credit');
+  assert.equal(
+    choose(
+      make(
+        { default: { default: 2.5, code: 2.5, debug: 2.5, explore: 2.5, plan: 2.5, review: 2.5, ops: 2.5, docs: 2.5 } },
+        3,
+      ),
+    ),
+    'credit',
+  );
+  assert.equal(
+    choose(
+      make({
+        default: { default: 2.5, code: 2.5, debug: 2.5, explore: 2.5, plan: 2.5, review: 2.5, ops: 2.5, docs: 2.5 },
+      }),
+    ),
+    'plan',
+  );
+});
+
+test('plan fallback preserves exclusions, preferences and protected route choices', () => {
+  const cfg = config({
+    a: model(1),
+    credit: model(2.5, 2, { billing: 'credits', capability: { default: 2.5 } }),
+    plan: model(2.5, 2, { capability: { default: 2.5 } }),
+  });
+  const candidates = assessCandidates({ config: cfg, incumbent: route('a'), facts: facts(), now: T0 });
+  const runTarget = (extra = {}) => selectTarget({ candidates, demand: 3, mode: 'balanced', ...extra });
+  assert.equal(runTarget().route.model, 'plan');
+  assert.equal(runTarget({ planPressure: true }).route.model, 'credit');
+  const ordinary = runTarget({ keyword: true }).route.model;
+  assert.equal(runTarget({ keyword: true }).reason, null);
+  assert.equal(runTarget({ recovery: true }).reason, null);
+  assert.notEqual(runTarget({ mode: 'cost' }).reason, 'plan-equivalent');
+  assert.equal(runTarget({ pinned: true }).reason, null);
+  assert.equal(ordinary, 'credit');
+  const filtered = candidates.map((candidate) =>
+    candidate.route.model === 'plan' ? { ...candidate, eligible: false, reasons: ['held-out'] } : candidate,
+  );
+  assert.equal(selectTarget({ candidates: filtered, demand: 3, mode: 'balanced' }).route.model, 'credit');
+});
+
+test('plan-equivalent fallback keeps a stable incumbent when normal move evidence is absent', () => {
+  const cfg = config({
+    a: model(1),
+    credit: model(2.5, 2, { billing: 'credits', capability: { default: 2.5 } }),
+    plan: model(2.5, 2, { capability: { default: 2.5 } }),
+  });
+  const result = run({
+    config: cfg,
+    mode: 'balanced',
+    incumbent: route('credit'),
+    state: initialAutoState({ demand: 3 }),
+  });
+  assert.equal(result.target.route.model, 'credit');
+  assert.notEqual(result.target.reason, 'plan-equivalent');
+  assert.deepEqual(result.move.route, route('credit'));
+  assert.equal(result.move.reason, 'same-route');
+});
+
+test('plan-equivalent target does not bypass the ordinary upgrade gate', () => {
+  const cfg = config({
+    a: model(1),
+    credit: model(2.5, 2, { billing: 'credits', capability: { default: { default: 2.5 } } }),
+    plan: model(2.5, 2, { capability: { default: { default: 2.5 } } }),
+  });
+  const result = run({
+    config: cfg,
+    mode: 'balanced',
+    incumbent: route('a'),
+    state: initialAutoState({ demand: 3, routedDemand: 3 }),
+    startup: false,
+  });
+  assert.equal(result.target.route.model, 'plan');
+  assert.equal(result.target.reason, 'plan-equivalent');
+  assert.deepEqual(result.move.route, route('a'));
+  assert.equal(result.move.reason, 'no-evidence');
+});
+
+test('equivalent plan fallback handles tied plan efforts and rechecks a later hold', () => {
+  const cfg = config({
+    a: model(1),
+    credit: model(2.5, 2, { billing: 'credits', capability: { default: 2.5 } }),
+    plan: model(2.5, 2, {
+      efforts: ['low', 'high'],
+      capability: { low: { default: 2.5 }, high: { default: 2.5 } },
+    }),
+  });
+  const select = (held = []) =>
+    run({ config: cfg, mode: 'balanced', held, state: initialAutoState({ demand: 3 }) }).target;
+  assert.deepEqual(select().route, route('plan', 'low'));
+  assert.deepEqual(select(['plan']).route, route('credit'));
+});
+
+test('equivalent plan fallback refuses unresolved cross-activity capability', () => {
+  const cfg = config({
+    a: model(1),
+    credit: model(2.5, 2, { billing: 'credits', capability: { default: { default: 2.5 } } }),
+    plan: model(2.5, 2, { capability: { default: { code: 2.5 } } }),
+  });
+  const result = run({ config: cfg, mode: 'balanced', activity: 'code', state: initialAutoState({ demand: 3 }) });
+  assert.equal(result.target.route.model, 'credit');
+});
+
+test('plan-equivalent fallback retains a stronger cash-capped route in the outcome', () => {
+  const cfg = config({
+    a: model(1),
+    credit: model(2.5, 2, { billing: 'credits', capability: { default: { default: 2.5 } } }),
+    plan: model(2.5, 2, { capability: { default: { default: 2.5 } } }),
+    capped: model(3, 3000, { billing: 'credits', capability: { default: { default: 3 } } }),
+  });
+  const result = run({ config: cfg, mode: 'balanced', state: initialAutoState({ demand: 3 }) });
+  assert.deepEqual(result.target.route, route('plan'));
+  assert.equal(result.target.outcome, 'cash-capped');
+  assert.deepEqual(result.target.capped, route('capped'));
+});

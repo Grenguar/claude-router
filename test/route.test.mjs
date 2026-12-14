@@ -57,6 +57,110 @@ const usage = (overrides = {}) => ({
   ...overrides,
 });
 
+test('a held incompatible pin preserves the eligible running route', () => {
+  const sonnet = 'claude-sonnet-5-5';
+  const kimi = { ...tiny, id: 'kimi-exclusive', requiresOwnHistory: true, contextWindow: 1_000_000 };
+  const config = loadConfig({
+    userFile: {
+      models: { sonnet: { ...tiny, id: sonnet }, kimi },
+      routes: { low: { model: 'sonnet' }, high: { model: 'kimi' } },
+    },
+  });
+  const loop = {
+    ...emptyLoop(config, model),
+    lastRoute: 'low',
+    route: { model: 'sonnet', effort: null },
+    decision: { model: sonnet, tier: 'low', activity: null, route: { model: 'sonnet', effort: null } },
+    held: { [kimi.id]: { error: 'overloaded', until: now + 300_000 } },
+  };
+  const selected = chooseRoute(config, loop, input(loop, { pin: 'high', nativeModel: model, advice: null })).decision;
+  assert.equal(selected.model, sonnet);
+  assert.equal(selected.route.model, 'sonnet');
+});
+
+test('failure escalation skips an incompatible stronger tier for the later compatible route', () => {
+  const exclusive = { ...tiny, id: 'solo-exclusive', requiresOwnHistory: true };
+  const sonnet = { ...tiny, id: 'claude-sonnet-5-5' };
+  const opus = { ...tiny, id: 'claude-opus-5-5' };
+  const config = loadConfig({
+    userFile: {
+      models: { sonnet, exclusive, opus },
+      routes: { low: { model: 'sonnet' }, medium: { model: 'exclusive' }, high: { model: 'opus' } },
+    },
+  });
+  const messages = [
+    user('fix the tests'),
+    assistant('running', ['Bash']),
+    toolResult("not ok 1 - login\n  error: 'unauthorized'\n", { isError: true }),
+    assistant('editing', ['Edit']),
+    toolResult('ok'),
+    assistant('running again', ['Bash']),
+    toolResult("not ok 1 - login\n  error: 'unauthorized'\n", { isError: true }),
+    user('continue'),
+  ];
+  const loop = {
+    ...emptyLoop(config, model),
+    lastRoute: 'low',
+    route: { model: 'sonnet', effort: null },
+    decision: { model: sonnet.id, tier: 'low', activity: null, route: { model: 'sonnet', effort: null } },
+  };
+  const facts = nativeFacts(config, loop, { ...context, messages });
+  assert.ok(facts.failure);
+  const decision = chooseRoute(config, loop, input(loop, { nativeModel: model, advice: null, facts }, config)).decision;
+  assert.equal(decision.tier, 'high');
+  assert.equal(decision.model, opus.id);
+
+  const unrestricted = loadConfig({
+    userFile: {
+      models: { sonnet, exclusive: { ...exclusive, requiresOwnHistory: false }, opus },
+      routes: { low: { model: 'sonnet' }, medium: { model: 'exclusive' }, high: { model: 'opus' } },
+    },
+  });
+  const controlLoop = {
+    ...emptyLoop(unrestricted, model),
+    lastRoute: 'low',
+    route: { model: 'sonnet', effort: null },
+    decision: { model: sonnet.id, tier: 'low', activity: null, route: { model: 'sonnet', effort: null } },
+  };
+  const controlFacts = nativeFacts(unrestricted, controlLoop, { ...context, messages });
+  const control = chooseRoute(
+    unrestricted,
+    controlLoop,
+    input(controlLoop, { nativeModel: model, advice: null, facts: controlFacts }, unrestricted),
+  ).decision;
+  assert.equal(control.tier, 'medium');
+});
+
+test('context fitting skips an incompatible first fitting tier and uses the later compatible route', () => {
+  const exclusive = { ...tiny, id: 'solo-exclusive', requiresOwnHistory: true, contextWindow: 1_000_000 };
+  const config = loadConfig({
+    userFile: {
+      models: {
+        haiku: { ...tiny, contextWindow: 200_000 },
+        exclusive,
+        sonnet: { ...tiny, id: 'claude-sonnet-5-5', contextWindow: 1_000_000 },
+      },
+      routes: {
+        low: { model: 'haiku' },
+        medium: { model: 'exclusive' },
+        high: { model: 'sonnet' },
+      },
+    },
+  });
+  const loop = { ...emptyLoop(config, model), historyMeasured: true };
+  const selected = chooseRoute(
+    config,
+    loop,
+    input(
+      loop,
+      { nativeModel: model, pin: 'low', facts: nativeFacts(config, loop, { ...context, contextTokens: 300_000 }) },
+      config,
+    ),
+  ).decision;
+  assert.equal(selected.tier, 'high');
+  assert.equal(selected.model, 'claude-sonnet-5-5');
+});
+
 test('switch comparison needs observed usage and preserves savings and added-cost scenarios', () => {
   const sonnet = 'claude-sonnet-5-5';
   const config = loadConfig({
@@ -563,18 +667,18 @@ test('an observed move to a smaller window waits for a measured context, as a ro
 });
 
 test('the first response a loop serves starts the dwell and the verification window', () => {
-  const initial = { ...emptyLoop(DEFAULTS, model), lastMessageCount: 40 };
+  const initial = { ...emptyLoop(DEFAULTS, model), lastMessageCount: 40, historyCursor: 40 };
   const first = observeResponse(DEFAULTS, initial, { usage: usage(), requestedModel: model, effort: 'high', now });
-  assert.deepEqual(first.switchedAt, { requests: 1, messageCount: 40 });
+  assert.deepEqual(first.switchedAt, { requests: 1, messageCount: 40, historyCursor: 40, cursorDomain: 'normalized' });
   const same = observeResponse(
     DEFAULTS,
     { ...first, lastMessageCount: 42 },
     { usage: usage(), requestedModel: model, effort: 'high', now },
   );
-  assert.deepEqual(same.switchedAt, { requests: 1, messageCount: 40 });
+  assert.deepEqual(same.switchedAt, { requests: 1, messageCount: 40, historyCursor: 40, cursorDomain: 'normalized' });
 });
 
-test('a shortened history moves the checkpoint and edit cursors to its end and keeps the dwell', () => {
+test('a shortened history invalidates normalized evidence cursors and keeps the dwell', () => {
   const loop = {
     ...emptyLoop(DEFAULTS, model),
     lastMessageCount: 200,
@@ -583,7 +687,7 @@ test('a shortened history moves the checkpoint and edit cursors to its end and k
     observedFrom: 190,
   };
   for (const [name, count, expected] of [
-    ['compaction', 20, [{ requests: 25, messageCount: 20 }, 20]],
+    ['compaction', 20, [{ requests: 25, messageCount: 20, historyCursor: null, cursorDomain: null }, null]],
     ['growth', 210, [{ requests: 25, messageCount: 180 }, 190]],
   ]) {
     const next = prepareLoop(loop, count);
@@ -1015,7 +1119,7 @@ test('an account hold keeps a turn’s own tool calls off the models it covers, 
       now,
     },
   ).decision;
-  assert.deepEqual([continued.tier, continued.model], ['medium', OPUS]);
+  assert.deepEqual([continued.tier, continued.model, continued.route], [null, model, null]);
 });
 
 const heldUntil = (id) => ({ [id]: { error: 'overloaded', until: now + 300_000 } });
@@ -1034,7 +1138,7 @@ for (const [name, config, held, native, expected] of [
     loadConfig({ userFile: { models: { kimi: KIMI }, routes: { low: { model: 'kimi', effort: 'high' } } } }),
     KIMI.id,
     OPUS,
-    [KIMI.id, 'model-held'],
+    [OPUS, 'model-held'],
   ],
   [
     'another model, with one that reads only its own history as the session’s',
@@ -1046,10 +1150,10 @@ for (const [name, config, held, native, expected] of [
     }),
     OPUS,
     KIMI.id,
-    [OPUS, 'model-held'],
+    [KIMI.id, 'model-held'],
   ],
 ])
-  test(`a held-out source with no cell to stand in keeps the turn on its route, not the session model: ${name}`, () => {
+  test(`a held-out source with no cell to stand in does not retry the held route: ${name}`, () => {
     const loop = { ...emptyLoop(config, native), held: heldUntil(held) };
     const advice = adviceOf(held === KIMI.id ? 'low' : 'medium', { low: 0.97, medium: 0.97 });
     const { decision } = chooseRoute(config, loop, input(loop, { nativeModel: native, advice }, config));
@@ -1133,7 +1237,7 @@ test('a continuation whose model can no longer run takes the nearest tier that r
   );
 });
 
-test('a continuation with nothing else to run keeps the held model rather than a held session model', () => {
+test('a continuation with nothing else to run takes no router route rather than retrying the held model', () => {
   const config = chained({});
   const held = { ...heldUntil(OPUS), ...heldUntil('claude-haiku-5-5') };
   const { decision } = continueRoute(
@@ -1141,7 +1245,8 @@ test('a continuation with nothing else to run keeps the held model rather than a
     runningOpus(config, held),
     continueInput({ nativeModel: 'claude-haiku-5-5' }),
   );
-  assert.equal(decision.model, OPUS);
+  assert.equal(decision.model, 'claude-haiku-5-5');
+  assert.equal(decision.route, null);
 });
 
 test('a keyword turn keeps the policy state as a pin does, so the next turn routes as if it had not run', () => {
@@ -1204,4 +1309,98 @@ test('with the context unmeasured, a keyword never sends a smaller window than t
     input(loop, { keyword: 'nothink', contextKnown: false }, SMALL_EFFORTS),
   );
   assert.deepEqual([keyed.decision.model, keyed.decision.reason], [model, 'context-unknown']);
+});
+
+test('downgrade evidence uses the normalized cursor when engine counts are inflated', () => {
+  const config = loadConfig({ userFile: { policy: { minDwellRequests: 0 } } });
+  const loop = {
+    ...emptyLoop(config, model),
+    requests: 2,
+    switchedAt: { requests: 1, messageCount: 115, historyCursor: 1, cursorDomain: 'normalized' },
+  };
+  const messages = [
+    user('task'),
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'check', name: 'Bash', input: { command: 'npm test' } }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'check' }] },
+  ];
+  assert.equal(nativeFacts(config, loop, { ...context, messages }).downAllowed, true);
+});
+
+test('invalid normalized cursors cannot use a successful check that a valid cursor accepts', () => {
+  const config = loadConfig({ userFile: { policy: { minDwellRequests: 0 } } });
+  const messages = [
+    user('task'),
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'check', name: 'Bash', input: { command: 'npm test' } }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'check' }] },
+  ];
+  const loop = { ...emptyLoop(config, model), requests: 10 };
+  assert.equal(
+    nativeFacts(
+      config,
+      { ...loop, switchedAt: { requests: 1, messageCount: 1, historyCursor: 1, cursorDomain: 'normalized' } },
+      { ...context, messages },
+    ).downAllowed,
+    true,
+  );
+  for (const switchedAt of [
+    { requests: 1, messageCount: 1, historyCursor: null, cursorDomain: null },
+    { requests: 1, messageCount: 1, historyCursor: -1, cursorDomain: 'normalized' },
+  ])
+    assert.equal(nativeFacts(config, { ...loop, switchedAt }, { ...context, messages }).downAllowed, false);
+});
+
+test('a switch without a normalized snapshot cannot authorize a downgrade', () => {
+  const loop = observeResponse(DEFAULTS, emptyLoop(DEFAULTS, model), {
+    usage: usage(),
+    requestedModel: model,
+    effort: 'high',
+    now,
+  });
+  assert.equal(loop.switchedAt.cursorDomain, null);
+  assert.equal(nativeFacts(DEFAULTS, loop, { ...context, messages: [user('task')] }).downAllowed, false);
+});
+
+test('prepareLoop invalidates normalized switch and observed cursors on engine-detected rewind', () => {
+  const loop = {
+    ...emptyLoop(DEFAULTS, model),
+    lastMessageCount: 100,
+    switchedAt: { requests: 5, messageCount: 90, historyCursor: 70, cursorDomain: 'normalized' },
+    observedFrom: 80,
+  };
+  const prepared = prepareLoop(loop, 20);
+  assert.equal(prepared.switchedAt.historyCursor, null);
+  assert.equal(prepared.switchedAt.cursorDomain, null);
+  assert.equal(prepared.observedFrom, null);
+});
+
+test('negative legacy cursors do not authorize checkpoint shortcuts', () => {
+  const loop = {
+    ...emptyLoop(DEFAULTS, model),
+    requests: 10,
+    switchedAt: { requests: 1, messageCount: 100, historyCursor: -1, cursorDomain: 'normalized' },
+  };
+  assert.equal(nativeFacts(DEFAULTS, loop, { ...context, messages: [user('task')] }).downAllowed, false);
+});
+
+test('history reset retains saved pin and fallback dwell while invalidating their cursors', () => {
+  const loop = {
+    ...emptyLoop(DEFAULTS, model),
+    auto: {
+      savedPin: { switchedAt: { requests: 7, messageCount: 50, historyCursor: 40, cursorDomain: 'normalized' } },
+      fallback: { switchedAt: { requests: 8, messageCount: 60, historyCursor: 45, cursorDomain: 'normalized' } },
+    },
+  };
+  const reset = resetHistory(loop);
+  assert.deepEqual(reset.auto.savedPin.switchedAt, {
+    requests: 7,
+    messageCount: 50,
+    historyCursor: null,
+    cursorDomain: null,
+  });
+  assert.deepEqual(reset.auto.fallback.switchedAt, {
+    requests: 8,
+    messageCount: 60,
+    historyCursor: null,
+    cursorDomain: null,
+  });
 });

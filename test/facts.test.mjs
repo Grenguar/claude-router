@@ -4,6 +4,8 @@ import {
   completedSince,
   extractFacts as factsFromRequest,
   observedActivity,
+  observedActivityBoundary,
+  progressEvidence,
   promptIndex,
   routingBucket,
   verifiedSince,
@@ -743,4 +745,109 @@ test('completedSince reads only the messages from the last model change on', () 
   assert.equal(completedSince(messages, 3, 'ops'), false);
   assert.equal(completedSince(messages, 3, 'explore'), true);
   assert.equal(completedSince(messages, 4, 'explore'), false);
+});
+
+const checkThen = (after) => {
+  const call = (id, name, input = {}) => ({ role: 'assistant', content: [{ type: 'tool_use', id, name, input }] });
+  const ran = (id) => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id }] });
+  return [call('check', 'Bash', { command: 'npm test' }), ran('check'), ...after(call, ran)];
+};
+
+test('a successful check is invalidated by a later edit', () => {
+  const messages = checkThen((call, ran) => [call('edit', 'Edit', { file_path: 'src/a.mjs' }), ran('edit')]);
+  assert.equal(completedSince(messages, 0, 'code'), false);
+});
+
+test('a successful check is invalidated by later delegation', () => {
+  const messages = checkThen((call, ran) => [call('agent', 'Agent'), ran('agent')]);
+  assert.equal(completedSince(messages, 0, 'code'), false);
+});
+
+test('a successful check is invalidated by a later shell write', () => {
+  const messages = checkThen((call, ran) => [call('write', 'Bash', { command: 'printf x > src/a.mjs' }), ran('write')]);
+  assert.equal(completedSince(messages, 0, 'code'), false);
+});
+
+test('an edit batched with a successful check conservatively invalidates it', () => {
+  const messages = [
+    {
+      role: 'assistant',
+      content: [
+        { type: 'tool_use', id: 'check', name: 'Bash', input: { command: 'npm test' } },
+        { type: 'tool_use', id: 'edit', name: 'Edit', input: { file_path: 'src/a.mjs' } },
+      ],
+    },
+    {
+      role: 'user',
+      content: [
+        { type: 'tool_result', tool_use_id: 'check' },
+        { type: 'tool_result', tool_use_id: 'edit' },
+      ],
+    },
+  ];
+  assert.equal(completedSince(messages, 0, 'code'), false);
+});
+
+test('a check command that writes afterward is not a fresh checkpoint in live or replay evidence', () => {
+  const messages = [
+    {
+      role: 'assistant',
+      content: [
+        { type: 'tool_use', id: 'check-write', name: 'Bash', input: { command: 'npm test && printf x > src/a.mjs' } },
+      ],
+    },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'check-write' }] },
+  ];
+  assert.equal(verifiedSince(messages, 0), false);
+  assert.equal(completedSince(messages, 0, 'code'), false);
+  assert.equal(progressEvidence(messages).check.ok, false);
+});
+
+for (const mutation of [
+  "find src -name '*.js' -delete",
+  'mv replacement.js src/app.js',
+  'rm src/app.js',
+  'cp replacement.js src/app.js',
+  'git restore -- src/app.mjs',
+  'git checkout -- src/app.mjs',
+  'git checkout HEAD -- src/app.mjs',
+  '/bin/cp replacement.js src/app.js',
+]) {
+  for (const sameCall of [false, true])
+    test(`a write invalidates verification: ${mutation} (same call: ${sameCall})`, () => {
+      const messages = checkThen((call, ran) => [
+        call('mutate', 'Bash', { command: sameCall ? `npm test && ${mutation}` : mutation }),
+        ran('mutate'),
+      ]);
+      assert.equal(verifiedSince(messages, 0), false);
+      assert.equal(completedSince(messages, 0, 'code'), false);
+      assert.equal(progressEvidence(messages).check.ok, false);
+    });
+}
+
+test('a later ambiguous check invalidates an earlier successful check', () => {
+  const messages = [
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'a', name: 'Bash', input: { command: 'npm test' } }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'a' }] },
+    {
+      role: 'assistant',
+      content: [{ type: 'tool_use', id: 'b', name: 'Bash', input: { command: 'npm test | tail' } }],
+    },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'b' }] },
+  ];
+  assert.equal(verifiedSince(messages, 0), false);
+  assert.equal(progressEvidence(messages).check.ok, false);
+});
+
+test('observed activity requires a prompt or a trustworthy normalized review cursor', () => {
+  assert.equal(observedActivityBoundary(null, null), null);
+  assert.equal(observedActivityBoundary(-1, null), null);
+  assert.equal(observedActivityBoundary(null, 8), 7);
+  assert.equal(observedActivityBoundary(4, null), 4);
+  assert.equal(observedActivityBoundary(4, 8), 7);
+});
+
+test('a review cursor cannot expose activity before the current prompt', () => {
+  assert.equal(observedActivityBoundary(4, 0), 4);
+  assert.equal(observedActivityBoundary(4, 3), 4);
 });

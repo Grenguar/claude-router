@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Open **Now** in `/router` to see the current route and adjust effort for one turn. With Auto or Shadow, compare the target with the move and press **D** to inspect candidates. On Now, use the **Discard** button to drop unsaved settings.
+- When Claude Code substitutes a model, the pane labels the requested route and the band no longer shows the requested effort as if the other model had used it.
+- Table, Shadow and Auto preserve native-history boundaries; compatible eligible stand-ins remain available, but no route crosses a model's `requiresOwnHistory` boundary.
+- Same-task downgrades require fresh checkpoint evidence from normalized history after the last route change; a missing or stale cursor does not authorize the move.
+- Balanced Auto may target an eligible plan alternative to a below-demand credit route only when known capability is no weaker across activities and its upper estimate is no higher; the target remains below demand and normal move gates apply.
+- `/router effort up|down` requests one adjacent supported effort on the last served model for the next main turn; `/router effort cancel` clears it. Cache-sharing status is a hint, not a hit guarantee.
+
 ## 1.38.0 (2026-12-13)
 
 ### Summary

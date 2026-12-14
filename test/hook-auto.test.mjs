@@ -469,7 +469,12 @@ test('native numeric effort and equal-cost canonical incumbent are not clamped',
 const command = (h, args) => h.event('command.run', { command: 'router', args });
 const low = jevResponse('low', { low: 1 }, 0, { code: 1 }, 'produce');
 const tick = () => new Promise((resolve) => setImmediate(resolve));
-async function nextTurn(h, turnId, messages = [user('Next task.')], response = {}) {
+async function nextTurn(
+  h,
+  turnId,
+  messages = [user('One edit.'), assistant('Done.'), user('Next task.')],
+  response = {},
+) {
   await h.event('turn.start', { turnId, text: 'Next task.' });
   h.messages(async () => messages);
   await drain(h.step({ ...step, turnId, messageCount: messages.length }, response));
@@ -565,16 +570,17 @@ test('each tier pin is exact demand without quality margin and restores the norm
     const switchedAt = h.loop().switchedAt;
     const servedRoute = h.loop().servedRoute;
     await command(h, `pin ${tier}`);
-    await nextTurn(h, 'pinned');
+    const pinnedHistory = [user('One edit.'), assistant('Done.'), user('Next task.')];
+    await nextTurn(h, 'pinned', pinnedHistory);
     assert.equal(h.loop().decision.auto.requirement, demand, tier);
     assert.equal(h.loop().decision.auto.demand, demand, tier);
     assert.equal(h.loop().decision.reason, 'pinned', tier);
     assert.deepEqual(h.loop().auto.state, normal.state, tier);
     assert.deepEqual(h.loop().switchedAt, switchedAt, tier);
     assert.equal(h.loop().servedRoute, servedRoute, tier);
-    await drain(h.step({ ...step, turnId: 'pinned', index: 1 }));
+    await drain(h.step({ ...step, turnId: 'pinned', index: 1, messageCount: pinnedHistory.length }));
     assert.deepEqual(h.loop().auto.state, normal.state, tier);
-    await nextTurn(h, 'restored');
+    await nextTurn(h, 'restored', [...pinnedHistory, assistant('Done.'), user('Next task.')]);
     assert.deepEqual(h.loop().auto.incumbent, normal.incumbent, tier);
     assert.deepEqual(h.loop().switchedAt, switchedAt, tier);
     assert.equal(h.loop().auto.savedPin, null);
@@ -711,7 +717,7 @@ test('equal native target adopts demand and clears external origin; no-route pre
     const previous = structuredClone(h.loop());
     assert.notEqual(previous.auto.state.routedDemand, previous.auto.state.demand);
     h.settings({ availableModels: eligible ? ['haiku'] : [] });
-    await nextTurn(h, 'retry');
+    await nextTurn(h, 'retry', [user('One edit.'), assistant('Done.'), user('Next task.')]);
     assert.equal(h.loop().decision.reason, eligible ? 'same-route' : 'no-route-native');
     assert.equal(h.loop().auto.incumbentOrigin, eligible ? null : 'external-fallback');
     assert.equal(
@@ -1079,4 +1085,26 @@ test('review advances auto demand without routing tables and stale async answer 
     assert.equal(h.loop().auto.state.demand, reset ? 1 : 3);
     assert.equal(h.requests.at(-1).model, reset ? step.model : 'claude-opus-5-5');
   }
+});
+
+test('auto sends the plan-equivalent strongest fallback when its incumbent is unavailable', async () => {
+  const h = setup({
+    models: {
+      haiku: { billing: 'plan', capability: { medium: 1 } },
+      sonnet: { billing: 'plan', input: 1, capability: { medium: 2.5 } },
+      opus: { billing: 'credits', input: 1, capability: { medium: 2.5 } },
+      fable: { billing: 'credits', input: 3000, capability: { medium: 3 } },
+    },
+    policy: { cashCapUsd: 2, reviewEveryRequests: 0 },
+  });
+  h.settings({ availableModels: ['sonnet', 'opus', 'fable'] });
+  answering(h, jevResponse('high', { high: 1 }, 0, { code: 1 }, 'produce'));
+  await start(h);
+  await drain(h.step({ ...step, model: 'claude-haiku-5-5', effort: 'medium' }));
+  assert.equal(h.loop().decision.auto.outcome, 'cash-capped');
+  assert.equal(h.loop().decision.auto.targetReason, 'plan-equivalent');
+  assert.equal(h.requests[0].model, 'claude-sonnet-5-5');
+  await h.event('turn.complete', { turnId: step.turnId });
+  const listing = await command(h, 'decisions');
+  assert.match(listing.text, /cash-capped \(plan-equivalent\); move forced/);
 });
