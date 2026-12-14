@@ -57,6 +57,7 @@ Ideas and minor issues that can wait for the next release. Add an item when you 
 - **Meter.** Compare `Progress` with the four SVG bars in `lib/ui/graphical/meter.mjs`.
 - **Route line.** Consider the previous route, per-turn cost comparison, a detail card and a Policy control for `/router line`. Bound state growth: `$.state` has no delete, so each placed row keeps a record until session end.
 - **Narrow verdict notes.** Below 72 columns a Classifier verdict note can break inside a part (`· 1` / `interrupted`). Wrap at ` · ` instead.
+- **Delete history out of reach.** In a short pane the Usage tab clips its last line, so **Delete history** is out of view and no key reaches it; in the 1.40 QA the maintainer could not find it. Keep it reachable, for example with a hotkey or near the top.
 
 ## Packaging
 
