@@ -570,3 +570,29 @@ test('capability comparisons use declared ranks, not tariffs; unknown models sta
   delete custom.models.deepseek.strength;
   assert.equal(compareRoutes(custom, r('opus'), r('deepseek'), 'high'), null);
 });
+
+test('history refusal keeps the accepted floor for a later context refit', () => {
+  const config = mixed();
+  config.activities.debug.medium = r('deepseek');
+  config.activities.code.medium = r('kimi');
+  config.models.kimi.requiresOwnHistory = true;
+  config.models.deepseek.contextWindow = 10_000;
+  config.activities.debug.high = r('opus', 'max');
+  config.activities.code.high = r('sonnet');
+  const nativeModel = config.models.glm.id;
+  const running = select(config, 'medium', 'reason', {
+    nativeModel,
+    loop: { ...emptyLoop(config, nativeModel), historyMeasured: true },
+  });
+  assert.equal(running.decision.floorActivity, 'debug');
+  const refused = select(config, 'medium', 'produce', { loop: running, nativeModel, continuation: 0.99 });
+  assert.equal(refused.decision.reason, 'history-incompatible');
+  assert.equal(refused.decision.floorActivity, 'debug');
+  const refit = continueRoute(config, refused, {
+    nativeModel,
+    contextTokens: 20_000,
+    contextKnown: true,
+    effort: 'high',
+  });
+  assert.deepEqual(refit.decision.route, config.activities.debug.high);
+});

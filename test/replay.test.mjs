@@ -41,6 +41,121 @@ async function capture({ controls = false, continuations = false, keyword = fals
   return traceOf(h);
 }
 
+async function checkpointTrace(engineCounts) {
+  const h = shadowHarness();
+  h.files.set(
+    CONFIG,
+    JSON.stringify({
+      routingEngine: 'shadow',
+      activityRouting: 'off',
+      policy: { reviewEveryRequests: 0, minDwellRequests: 0, downgradeVotes: 1 },
+    }),
+  );
+  answering(h, jevResponse('high', { high: 1 }, 0, { code: 1 }), jevResponse('low', { low: 1 }, 1, { code: 1 }));
+  await h.event('session.start', { cwd: '/fixture' });
+  let messages = [user('Synthetic task')];
+  h.messages(async () => messages);
+  await h.event('turn.start', { turnId: 't1', text: 'Synthetic task' });
+  await drain(h.step({ ...step, turnId: 't1', messageCount: engineCounts[0] }));
+  messages = [
+    ...messages,
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'check', name: 'Bash', input: { command: 'npm test' } }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'check', is_error: false }] },
+  ];
+  h.messages(async () => messages);
+  await drain(h.step({ ...step, turnId: 't1', index: 1, messageCount: engineCounts[1] }));
+  await h.event('turn.complete', { turnId: 't1' });
+  messages = [...messages, user('Continue the synthetic task')];
+  h.messages(async () => messages);
+  await h.event('turn.start', { turnId: 't2', text: 'Continue the synthetic task' });
+  await drain(h.step({ ...step, turnId: 't2', messageCount: engineCounts[2] }));
+  await h.event('turn.complete', { turnId: 't2' });
+  return { record: traceOf(h), requests: h.requests };
+}
+
+test('replay checkpoint decisions use normalized history when engine counts are inflated', async () => {
+  const { record, requests } = await checkpointTrace([100, 103, 104]);
+  const table = replayTable(record);
+  assert.deepEqual(table.mismatches, []);
+  const rows = replayAuto(record, table.rows);
+  assert.equal(requests.at(-1).model, 'claude-haiku-5-5');
+  assert.equal(rows.at(-1).pair.model, requests.at(-1).model);
+});
+
+test('replay checkpoint decisions use normalized history when engine counts are deflated', async () => {
+  const { record, requests } = await checkpointTrace([0, 1, 2]);
+  const table = replayTable(record);
+  assert.deepEqual(table.mismatches, []);
+  const rows = replayAuto(record, table.rows);
+  assert.equal(requests.at(-1).model, 'claude-haiku-5-5');
+  assert.equal(rows.at(-1).pair.model, requests.at(-1).model);
+});
+
+test('deflated switch count cannot reuse an earlier check in either replay arm', async () => {
+  const h = shadowHarness();
+  h.files.set(
+    CONFIG,
+    JSON.stringify({
+      routingEngine: 'shadow',
+      activityRouting: 'off',
+      policy: { reviewEveryRequests: 0, minDwellRequests: 0, downgradeVotes: 1 },
+    }),
+  );
+  answering(h, jevResponse('high', { high: 1 }, 0, { code: 1 }), jevResponse('low', { low: 1 }, 1, { code: 1 }));
+  await h.event('session.start', { cwd: '/fixture' });
+  const check = (id) => [
+    { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'npm test' } }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, is_error: false }] },
+  ];
+  let messages = [user('Synthetic task'), ...check('before')];
+  h.messages(async () => messages);
+  await h.event('turn.start', { turnId: 'switch', text: 'Synthetic task' });
+  await drain(h.step({ ...step, turnId: 'switch', messageCount: 0 }));
+  assert.equal(h.loop().switchedAt.messageCount, 0);
+  assert.equal(h.loop().switchedAt.historyCursor, 3);
+  await h.event('turn.complete', { turnId: 'switch' });
+  messages = [...messages, user('Continue the same task')];
+  await h.event('turn.start', { turnId: 'continue', text: 'Continue the same task' });
+  await drain(h.step({ ...step, turnId: 'continue', messageCount: 1 }));
+  messages = [...messages, ...check('after')];
+  await drain(h.step({ ...step, turnId: 'continue', index: 1, messageCount: 2 }));
+  await h.event('turn.complete', { turnId: 'continue' });
+  messages = [...messages, user('Continue after verification')];
+  await h.event('turn.start', { turnId: 'verified', text: 'Continue after verification' });
+  await drain(h.step({ ...step, turnId: 'verified', messageCount: 3 }));
+  await h.event('turn.complete', { turnId: 'verified' });
+  const record = traceOf(h);
+  const table = replayTable(record);
+  assert.deepEqual(table.mismatches, []);
+  const auto = replayAuto(record, table.rows);
+  for (const rows of [table.rows, auto]) {
+    assert.equal(rows[0].pair.model, 'claude-opus-5-5');
+    assert.equal(rows[1].pair.model, rows[0].pair.model, 'old check must not release the downgrade');
+    assert.equal(rows.at(-1).pair.model, 'claude-haiku-5-5', 'a fresh check releases the downgrade');
+  }
+});
+
+test('a normalized snapshot missing its length cannot support independent replay', async () => {
+  const record = await capture();
+  const op = record.events.find((e) => e.type === 'request').operations[0];
+  delete op.taskProgress.cursor;
+  const report = evaluateReplay([exportOf(record)]);
+  assert.equal(report.status, 'blocked');
+  assert.equal(report.autoInputIncomplete[0].reason, 'auto-input-incomplete');
+});
+
+test('replay without switch cursor provenance does not treat an older check as fresh', async () => {
+  const { record } = await checkpointTrace([100, 103, 104]);
+  const changed = structuredClone(record);
+  const initialChoose = changed.events
+    .find((event) => event.type === 'request')
+    .operations.find((op) => op.kind === 'choose');
+  initialChoose.cursorUsed = false;
+  const table = replayTable(changed);
+  assert.ok(table.mismatches.some(({ field }) => field === 'choose'));
+  assert.notEqual(table.rows.at(-1).pair.model, 'claude-haiku-5-5');
+});
+
 test('first low advice routes from actual DeepSeek low capability without a preceding micro turn', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-16T10:00:00Z') });
   const runs = [];
@@ -984,29 +1099,31 @@ test('numeric native effort prices its own warm effort-specific cache', async ()
   assert.equal(first.engineEffort, 1024);
 });
 
-test('bounded execute removal uses own activity evidence and reports effective demand without extra votes', async () => {
-  const h = harness(JEV_KEY);
-  h.files.set(CONFIG, JSON.stringify({ routingEngine: 'shadow', policy: { reviewEveryRequests: 0 } }));
-  answering(h, jevResponse('medium', { medium: 1 }, 0, { code: 1 }, 'execute'));
-  await h.event('session.start', { cwd: '/fixture' });
-  await h.event('turn.start', { turnId: 't1', text: 'Synthetic task' });
-  h.messages(async () => [user('one')]);
-  await drain(h.step(step));
-  h.messages(async () => [
-    user('one'),
-    { role: 'assistant', content: [{ type: 'tool_use', id: 'e', name: 'Edit', input: { file_path: 'main.mjs' } }] },
-    user('two'),
-  ]);
-  await drain(h.step({ ...step, index: 1, messageCount: 3 }));
-  await h.event('turn.complete', { turnId: 't1' });
-  const record = traceOf(h);
-  const table = replayTable(record);
-  assert.deepEqual(table.mismatches, []);
-  const rows = replayAuto(record, table.rows);
-  assert.equal(rows[0].demand, 1.5);
-  assert.equal(rows[1].demand, 2);
-  assert.equal(rows[1].activity, 'code');
-});
+for (const newerPrompt of [false, true])
+  test(`bounded execute removal respects the current prompt (newer=${newerPrompt})`, async () => {
+    const h = harness(JEV_KEY);
+    h.files.set(CONFIG, JSON.stringify({ routingEngine: 'shadow', policy: { reviewEveryRequests: 0 } }));
+    answering(h, jevResponse('medium', { medium: 1 }, 0, { code: 1 }, 'execute'));
+    await h.event('session.start', { cwd: '/fixture' });
+    await h.event('turn.start', { turnId: 't1', text: 'Synthetic task' });
+    h.messages(async () => [user('one')]);
+    await drain(h.step(step));
+    h.messages(async () => [
+      user('one'),
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'e', name: 'Edit', input: { file_path: 'main.mjs' } }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'e', content: 'ok' }] },
+      ...(newerPrompt ? [user('two')] : []),
+    ]);
+    await drain(h.step({ ...step, index: 1, messageCount: newerPrompt ? 4 : 3 }));
+    await h.event('turn.complete', { turnId: 't1' });
+    const record = traceOf(h);
+    const table = replayTable(record);
+    assert.deepEqual(table.mismatches, []);
+    const rows = replayAuto(record, table.rows);
+    assert.equal(rows[0].demand, 1.5);
+    assert.equal(rows[1].demand, newerPrompt ? 1.5 : 2);
+    assert.equal(rows[1].activity, newerPrompt ? 'ops' : 'code');
+  });
 
 test('checkpoint after an auto-only switch releases own pending downgrade on a continuation', async () => {
   const h = harness(JEV_KEY);
@@ -1084,14 +1201,16 @@ test('cross-mode reversals are recognized before partitioning and attributed to 
   );
   answering(h, jevResponse('low', { low: 1 }, 0, { code: 1 }, 'produce'));
   await h.event('session.start', { cwd: '/fixture' });
+  let messages = [user('Synthetic task')];
   for (let i = 0; i < 3; i++) {
-    if (i) await h.event('command.run', { command: 'router', args: i === 1 ? 'mode quality' : 'mode cost' });
+    if (i) {
+      await h.event('command.run', { command: 'router', args: i === 1 ? 'mode quality' : 'mode cost' });
+      messages = [...messages, assistant('reply'), user('next')];
+    }
     const turnId = `t${i}`;
     await h.event('turn.start', { turnId, text: 'Synthetic task' });
-    h.messages(async () =>
-      Array.from({ length: i * 2 }, (_, j) => (j % 2 ? assistant('reply') : user('task'))).concat(user('next')),
-    );
-    await drain(h.step({ ...step, turnId, messageCount: i * 2 + 1 }));
+    h.messages(async () => messages);
+    await drain(h.step({ ...step, turnId, messageCount: messages.length }));
     await h.event('turn.complete', { turnId });
   }
   const record = traceOf(h);
@@ -1187,17 +1306,17 @@ test('manual interval breaks reversal pairing without losing either policy move'
   );
   answering(h, jevResponse('low', { low: 1 }, 0, { code: 1 }, 'produce'));
   await h.event('session.start', { cwd: '/fixture' });
+  let messages = [user('Synthetic task')];
   for (let i = 0; i < 5; i++) {
+    if (i) messages = [...messages, assistant('reply'), user('next')];
     if (i === 1) await h.event('command.run', { command: 'router', args: 'mode quality' });
     if (i === 2) await h.event('command.run', { command: 'router', args: 'off' });
     if (i === 3) await h.event('command.run', { command: 'router', args: 'on' });
     if (i === 4) await h.event('command.run', { command: 'router', args: 'mode cost' });
     const turnId = `t${i}`;
     await h.event('turn.start', { turnId, text: 'Synthetic task' });
-    h.messages(async () =>
-      Array.from({ length: i * 2 }, (_, j) => (j % 2 ? assistant('reply') : user('task'))).concat(user('next')),
-    );
-    await drain(h.step({ ...step, turnId, messageCount: i * 2 + 1 }));
+    h.messages(async () => messages);
+    await drain(h.step({ ...step, turnId, messageCount: messages.length }));
     await h.event('turn.complete', { turnId });
   }
   const result = evaluateReplay([exportOf(traceOf(h))], { reversalWindow: 10 });
@@ -1348,4 +1467,46 @@ test('an activity capability map replays to the live auto route', async (t) => {
   assert.deepEqual(table.mismatches, []);
   const auto = replayAuto(record, table.rows);
   assert.deepEqual(auto[0].pair, { model: runs[1].requests[0].model, effort: runs[1].requests[0].effort });
+});
+
+test('compaction during a pin does not restore a stale Auto checkpoint cursor', async () => {
+  const runs = [];
+  for (const routingEngine of ['shadow', 'auto']) {
+    const h = harness(JEV_KEY);
+    h.files.set(
+      CONFIG,
+      JSON.stringify({
+        routingEngine,
+        activityRouting: 'off',
+        policy: { reviewEveryRequests: 0, minDwellRequests: 0, downgradeVotes: 1 },
+      }),
+    );
+    answering(h, jevResponse('high', { high: 1 }, 0, { code: 1 }), jevResponse('low', { low: 1 }, 1, { code: 1 }));
+    await h.event('session.start', { cwd: '/fixture' });
+    let messages = [user('Synthetic task')];
+    h.messages(async () => messages);
+    await h.event('turn.start', { turnId: 'first', text: 'Synthetic task' });
+    await drain(h.step({ ...step, turnId: 'first', messageCount: 1 }));
+    await h.event('turn.complete', { turnId: 'first' });
+    await h.event('command.run', { command: 'router', args: 'pin high' });
+    messages = [...messages, assistant('Synthetic answer'), user('Pinned task')];
+    await h.event('turn.start', { turnId: 'pin', text: 'Pinned task' });
+    await drain(h.step({ ...step, turnId: 'pin', messageCount: 3 }));
+    await h.event('session.compact', { trigger: 'manual' });
+    await h.event('turn.complete', { turnId: 'pin' });
+    messages = [
+      user('Synthetic task'),
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'check', name: 'Bash', input: { command: 'npm test' } }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'check', is_error: false }] },
+      user('Continue the synthetic task'),
+    ];
+    await h.event('turn.start', { turnId: 'after', text: 'Continue the synthetic task' });
+    await drain(h.step({ ...step, turnId: 'after', messageCount: 4 }));
+    await h.event('turn.complete', { turnId: 'after' });
+    runs.push({ record: traceOf(h), requests: h.requests });
+  }
+  const record = runs[0].record;
+  const table = replayTable(record);
+  const rows = replayAuto(record, table.rows);
+  assert.equal(rows.at(-1).pair.model, runs[1].requests.at(-1).model);
 });

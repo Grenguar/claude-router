@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { loadConfig } from '../lib/config.mjs';
 import { applyMode } from '../lib/modes.mjs';
-import { chooseRoute, continueRoute, emptyLoop, nativeFacts, observeResponse } from '../lib/route.mjs';
+import {
+  chooseRoute,
+  continueRoute,
+  emptyLoop,
+  nativeFacts,
+  observeResponse,
+  withHistoryCursor,
+} from '../lib/route.mjs';
 import { advice, toolResult, user } from './helpers.mjs';
 
 const OPUS = 'claude-opus-5-5';
@@ -50,7 +57,8 @@ function turn(
     turnId: `t${at}`,
     contextTokens,
   });
-  return chooseRoute(config, loop, { facts, advice: answer, pin, nativeModel: OPUS, contextKnown, now: at });
+  const currentLoop = withHistoryCursor(loop, messages.length);
+  return chooseRoute(config, currentLoop, { facts, advice: answer, pin, nativeModel: OPUS, contextKnown, now: at });
 }
 
 // A session that has run a few replies at high on Opus/xhigh in balanced.
@@ -295,7 +303,7 @@ test('a fit to another tier inside a turn leaves the route in use of the turn’
   const small = loadConfig({ userFile: { models: { opus: { contextWindow: 100_000 } } } });
   const next = continueRoute(small, loop, {
     nativeModel: OPUS,
-    contextTokens: 900_000,
+    contextTokens: 300_000,
     contextKnown: true,
     effort: 'high',
   });
@@ -386,7 +394,7 @@ test('the same-task checkpoint follows the running activity', () => {
     lastRoute: 'medium',
     lastActivity: activity,
     requests: 20,
-    switchedAt: { requests: 0, messageCount: 0 },
+    switchedAt: { requests: 0, messageCount: 0, historyCursor: 0, cursorDomain: 'normalized' },
   });
   const downAllowed = (config, loop, messages) =>
     nativeFacts(config, loop, { messages, prompt: 'x', effort: 'high', turnId: 't', contextTokens: 0 }).downAllowed;

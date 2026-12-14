@@ -21,7 +21,7 @@ test('typeahead after /router offers the words that start with what is typed', a
   const h = await started();
   const cases = [
     ['/router a', ['activities off', 'activities on']],
-    ['/router e', ['engine table', 'engine shadow', 'engine auto']],
+    ['/router e', ['engine table', 'engine shadow', 'engine auto', 'effort up', 'effort down', 'effort cancel']],
     ['/router p', ['pin micro', 'pin low', 'pin medium', 'pin high']],
     ['/router d', ['decisions [n]']],
     ['/router t', ['trace export']],

@@ -32,6 +32,7 @@ import {
   traceResponse,
   traceVictims,
   usableTrace,
+  validProgressBounds,
 } from '../lib/replay-trace.mjs';
 import { chooseRoute, emptyLoop, nativeFacts } from '../lib/route.mjs';
 import { packEvents } from '../lib/trace-codec.mjs';
@@ -129,6 +130,22 @@ test('projected advice/facts/loop suffice to call the real table decision withou
   const selected = chooseRoute(config, loop, input);
   const op = traceOperation('choose', NOW, input, selected);
   assert.equal(JSON.stringify(op).includes('CANARY'), false);
+  const override = traceOperation(
+    'choose',
+    NOW,
+    {
+      ...input,
+      effortOverride: { model: 'opus', id: 'claude-opus-5-5', from: 'medium', effort: 'high', cache: 'shared' },
+    },
+    selected,
+  );
+  assert.deepEqual(override.effortOverride, {
+    model: 'opus',
+    id: 'claude-opus-5-5',
+    from: 'medium',
+    effort: 'high',
+    cache: 'shared',
+  });
   const replay = chooseRoute(
     traceConfig(config),
     { ...traceLoop(loop), turnId: null },
@@ -460,7 +477,7 @@ test('text-free checkpoint indexes reproduce activity completion for any replay 
       for (const activity of [null, 'code', 'debug', 'ops', 'docs', 'explore', 'plan', 'review'])
         assert.equal(
           completedFromTrace(evidence, from, activity),
-          completedSince(messages, from, activity),
+          from < 0 ? false : completedSince(messages, from, activity),
           JSON.stringify({ evidence, from, activity }),
         );
   }
@@ -675,4 +692,62 @@ test('trace projection keeps only valid capability cells', () => {
     },
   });
   assert.deepEqual(projected.models.m.capability, { high: { default: 2, code: 2.5 } });
+});
+
+test('legacy trace checkpoints without normalized cursor provenance cannot authorize completion', () => {
+  const legacy = traceOperation(
+    'continue',
+    1,
+    {
+      taskProgress: {
+        check: { index: 2, ok: true },
+        delegate: -1,
+        anyCheck: 2,
+        nonDocEdit: -1,
+        prompt: 0,
+        lastTool: 2,
+      },
+    },
+    {},
+  );
+  assert.equal(legacy.taskProgress.cursorDomain, null);
+  assert.equal(completedFromTrace(legacy.taskProgress, 1, 'code'), false);
+});
+
+test('trace history compatibility marker round-trips and legacy reads stay unverified', () => {
+  const fresh = initial();
+  assert.equal(fresh.events[0].historyVerified, true);
+  assert.equal(readTrace(JSON.parse(JSON.stringify(storedTrace(fresh)))).events[0].historyVerified, true);
+  const legacy = { ...fresh, events: fresh.events.map(({ historyVerified, ...event }) => event) };
+  const read = readTrace(JSON.parse(JSON.stringify(storedTrace(legacy))));
+  assert.equal(Object.hasOwn(read.events[0], 'historyVerified'), false);
+  assert.equal(
+    Object.hasOwn(traceConfig({ models: { solo: { id: 'solo' } } }).models.solo, 'requiresOwnHistory'),
+    false,
+  );
+  assert.equal(
+    traceConfig({ models: { solo: { id: 'solo', requiresOwnHistory: true } } }).models.solo.requiresOwnHistory,
+    true,
+  );
+});
+
+test('normalized progress bounds require every evidence index to precede its cursor', () => {
+  const progress = {
+    cursorDomain: 'normalized',
+    cursor: 3,
+    delegate: -1,
+    anyCheck: 2,
+    nonDocEdit: -1,
+    prompt: 2,
+    lastTool: -1,
+    check: { index: 2, ok: true },
+    edit: null,
+    run: null,
+    result: null,
+  };
+  assert.equal(validProgressBounds(progress), true);
+  assert.equal(completedFromTrace(progress, 1, null), true);
+  assert.equal(validProgressBounds({ ...progress, cursor: null }), false);
+  assert.equal(validProgressBounds({ ...progress, check: { index: 3, ok: true } }), false);
+  assert.equal(completedFromTrace({ ...progress, check: { index: 3, ok: true } }, 1, null), false);
 });
