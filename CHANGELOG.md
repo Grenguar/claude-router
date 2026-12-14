@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.39.0 (2026-12-14)
 
 - Open **Now** in `/router` to see the current route and adjust effort for one turn. With Auto or Shadow, compare the target with the move and press **D** to inspect candidates. On Now, use the **Discard** button to drop unsaved settings.
 - When Claude Code substitutes a model, the pane labels the requested route and the band no longer shows the requested effort as if the other model had used it.
