@@ -36,6 +36,8 @@ The Mod does not construct an Anthropic request or proxy its response. Claude Co
 
 For a main turn, the active classifier receives the current prompt and recent user/assistant text. The history extraction excludes system messages, tool-call inputs and tool-result blocks. On the first classifier request for a progress turn (`task-notification`, `observer`, `observer-activity`, or `auto-continuation`), Router can send a retained goal in place of the current prompt and put the incoming text last in the recent dialogue, even with activity routing off. A [background review](user-guide.md#changes-during-a-task) can send the stored turn prompt again, including a retained goal used as that prompt, with recent dialogue rebuilt from the current transcript. Activity routing on can add separate active-goal and current-step fields when available. A retained goal can be older than the recent dialogue. `context.recentTurns` caps the dialogue entries (default six); `context.maxTextChars` caps each text (default 1,200 characters). A classified [subagent spawn](#subagents) sends its bounded description and prompt instead.
 
+By default, Router replaces recognized secret patterns in these classifier text fields with `[redacted]` after clipping; this can miss secrets, including fragments of tokens split by clipping.
+
 Only the active classifier is asked. By default Jev sends text to `api.typesafe.ai`, the Clef variants to Cloudflare Workers AI, OpenAI to `api.openai.com`, and the Valar classifiers to `api.valarhq.ai`. Ollama's default endpoint is loopback. A trusted profile can override the destination. **Sends** displays `this machine` for the parsed hostnames `localhost`, `127.0.0.1`, and `[::1]`. For other destinations it shows the URL's host, including any non-default port, with hostname placeholders replaced by `configured`. The Jev, Cloudflare, OpenAI, and Valar keys are sensitive plugin options; the Cloudflare account ID is a plain one that fills the endpoint. Ollama takes no key by default. The Mod does not inherit Claude's execution credentials.
 
 Each classifier names its wire protocol, `api`, and `classifier-apis.mjs` holds one adapter per protocol. `system-one` (Jev, Clef 2, Clef Flash, Clef Omni, Valar Joey and Valar Elephant) sends the typed `state` and `questions` request and reads `answers.route`; Cloudflare's REST API wraps that answer in `{ result, success, errors }`, which the parser unwraps. `openai-decisions` (OpenAI) sends the state as `input` text and reads a `choice` answer plus a `predicate` for the continuation. `ollama` asks for one letter with thinking off and reads the log-probability of each letter from the top 20 candidates. A letter's probability is its share of the letters found there; a letter missing from the list counts as zero. The Ollama adapter asks no continuation question, so `continuation` is null there. Every adapter returns the common advice shape. Ollama has neither phase nor continuity; it uses the goal's route and does not retain a cross-turn goal anchor.
@@ -207,15 +209,16 @@ They describe tools, not the semantic goal. Shell-written code, delegated work a
   bounded run-length buckets, lateral moves and `since`. Records under the old
   `activity:stats:v1` namespace remain stored but are not merged into this new series. They are removed only
   by **Delete history**. Goal and old turn-label percentages are not one accuracy series.
-- **Metrics**: `activity:metrics:v1:<session id>` retains the existing latency histograms, cheaper moves and
-  following escalations, and unpriced replies by cause. These are operational readings, not semantic accuracy.
+- **Metrics**: `activity:metrics:v1:<session id>` retains latency histograms, unpriced replies by cause,
+  and `afterDown` counts of cheaper moves, escalations, overrides and interruptions, even with activity routing off.
+  A cheaper move a review makes inside a turn is not watched. These are operational readings, not semantic accuracy.
 
 Each key has one session writer. The view's `activityStore` and `activityMetrics` are read at session start
 and when the pane opens, then updated after a turn writes its record. The shared reset marker prevents an
 older held record from undoing another session's reset, subject to the existing millisecond/clock limits.
 **Delete history** clears old and new counters, metrics, usage and subagent records. No prompt text is stored.
 A failed transcript/store read loses that turn's counts and never fails generation. Activity routing off records
-no activity counters.
+no goal or tool-compatibility counts.
 
 ### Routing vs no routing
 

@@ -80,7 +80,7 @@ const ACTIVITY_STORE = {
 const ACTIVITY_METRICS = {
   version: 1,
   latency: { jev: [0, 0, 0, 3, 15, 1, 1, ...Array(15).fill(0)], openai: [9, ...Array(21).fill(0)] },
-  downMoves: { moves: 12, escalations: 1 },
+  afterDown: { moves: 40, escalated: 1, overridden: 2, interrupted: 1 },
 };
 
 // Subagent records: `[day, type or pass:reason, model, core model]` per agent, one flush each.

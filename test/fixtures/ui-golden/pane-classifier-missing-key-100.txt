@@ -250,7 +250,7 @@ Box flexDirection="column"
     Text
       "   8%"
     Text dimColor=true
-      "  1 of 12 cheaper moves"
+      "  3 of 40 cheaper moves · 2 by you · 1 interrupted"
   Box
     Box flexShrink=0 width=19
       Text

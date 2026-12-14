@@ -382,7 +382,7 @@ function createRouter(options) {
     // Each turn's classifier review in flight or answered (reviewMidTurn): `{ controller, generation, observedUpTo, answer }`.
     reviews: new Map(),
     run: null,
-    // The route a cheaper activity move went to, while the turns stay on it (advanceDown); else null.
+    // The session and route watched after a cheaper move (advanceDown); else null.
     afterDown: null,
     // Counts every switch to routing off; a turn compares it with its own start to see routing went off meanwhile.
     offSwitches: 0,
@@ -835,12 +835,12 @@ async function exportTraces($, router) {
     let path = `${root}/router-traces.json`;
     if ((await $.fs.exists(path)) && (await $.fs.stat(path)).isLink) throw new Error('linked export');
     const previous = (await $.fs.exists(path)) ? JSON.parse(await $.fs.read(path)) : null;
-    let merged = storedTraceExport(mergeTraceExport(previous, entries));
+    let merged = storedTraceExport(mergeTraceExport(previous, entries, resetAt));
     if (traceBytes(merged) > TRACE_EXPORT_BYTES) {
       path = `${root}/router-traces-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
       if ((await $.fs.exists(path)) && (await $.fs.stat(path)).isLink) throw new Error('linked export');
       const prior = (await $.fs.exists(path)) ? JSON.parse(await $.fs.read(path)) : null;
-      merged = storedTraceExport(mergeTraceExport(prior, entries));
+      merged = storedTraceExport(mergeTraceExport(prior, entries, resetAt));
     }
     if (traceBytes(merged) > TRACE_EXPORT_BYTES) return 'Trace export exceeds the file budget; no file changed.';
     await $.fs.write(path, JSON.stringify(merged));
@@ -1392,9 +1392,10 @@ function ledgerView(router, kinds = LEDGER_KINDS) {
 // Adds a turn to this session's record of `kind` (addTurn) and writes it. A record read before a Reset is never written
 // back: the reset counter is compared after the reads. The record is added to in memory before the write, so a refresh
 // during the write counts it once. True when the view may show the new sums: no reset ran meanwhile.
-async function addToLedger($, router, kind, add) {
+async function addToLedger($, router, kind, add, sessionId = /** @type {string | null} */ (null)) {
   const resets = router.statsResets;
   const { own, resetAt } = await ownRecord($, router, kind);
+  if (sessionId !== null && own.sessionId !== sessionId) return false;
   const held = router.ledgers[kind];
   // The others' sums are only for the view, and reading them takes a store read per record: the turn writes its own
   // record without them. They are read from a timer when not yet read, or held from before a reset in another session
@@ -1950,8 +1951,8 @@ function rememberServedEffort(router, turnId, request, response) {
 }
 
 async function* passMain($, e, next, previous, version, nativeModel, reason, router) {
-  // A turn routing did not choose is a turn on another route: it ends the watch for escalations after a cheaper
-  // activity move, including one a turn started before routing was turned off mid-turn.
+  // This dispatch did not use the selected route.
+  rememberDispatch(router, e.turnId, null);
   if (reason === 'manual') router.afterDown = null;
   const ref = { ...LOOP, id: 'main' };
   const turn = router.turnConfigs.get(e.turnId) ?? { config: router.config, configured: router.config };
@@ -2366,6 +2367,11 @@ async function decideTurn($, router, e, signal, step) {
       reason: selected.decision.reason,
       escalated: Boolean(selected.decision.escalated),
       pinned: selected.decision.pinned,
+      tier: selected.decision.tier,
+      keyword: selected.decision.keyword,
+      fallback: Boolean(selected.decision.fallback),
+      sent: false,
+      lastRoute: null,
       route: `${selected.decision.model}@${selected.decision.effort ?? 'session'}`,
       // A pinned turn ran the configured routes, which balanced runs: its replies count there.
       routingMode: pin ? DEFAULTS.mode : routingMode.mode,
@@ -3025,6 +3031,7 @@ async function flushDecisions($, router, turnId, turn) {
             requests: turn.requests,
             priced: turn.pricedRequests,
             unpriced: turn.unpriced,
+            after: turn.after,
           }),
         ]
       : [];
@@ -3098,30 +3105,22 @@ async function decisionsText($, router, value) {
   }
 }
 
-// A finished turn's activity stats: the session counts in the view and the counts kept across sessions. Stats never
-// break a turn: a failed read or write loses this turn's counts. Readings already in the session's metrics record stay
-// in memory after a failed write and go out with the next turn that adds a reading.
+// Read the tools and update the activity counts. A failed transcript does not prevent recording a route outcome.
 async function recordActivity($, router, turn) {
   try {
-    if ((await $.session.id()) !== turn.sessionId) return;
+    if ((await $.session.id()) !== turn.sessionId) return null;
     const messages = await $.session.messages({ as: 'api' });
     const start = promptIndex(messages);
-    if (start < 0) return;
+    if (start < 0) return null;
     const observed = observedActivity(messages, start);
     const view = router.view ?? (await readView($, router));
-    const manual = (await modeOf($, router)) === 'manual';
     // The session may have changed during the reads; this turn is not the new session's.
-    if ((await $.session.id()) !== turn.sessionId) return;
+    if ((await $.session.id()) !== turn.sessionId) return null;
     // The turn's end row reads it (flushDecisions).
     turn.observed = observed;
     // Advanced before any further await, so a session change meanwhile cannot carry this run into the new session.
     const { run, ended } = advanceRun(router.run, turn.answer);
     router.run = run;
-    // Routing turned off while this turn ran ends the watch here, even when it is back on by now, so the move is not
-    // inherited. The counter is read after the last await: a switch during any of them counts.
-    const off = manual || turn.offSwitches !== router.offSwitches;
-    const down = advanceDown(router.afterDown, turn);
-    router.afterDown = off ? null : down.after;
     await updateView($, router, {
       activityStats: recordTurn(view.activityStats ?? emptySession(), {
         activity: turn.label,
@@ -3138,23 +3137,51 @@ async function recordActivity($, router, turn) {
         lateral: turn.lateral,
       }),
     });
-    // Writing counts read before a reset would bring them back; this turn's are lost instead. A reset during a write
-    // empties the view; these counts are older than it. Each record is written on its own: a failed write of one
-    // keeps the other.
-    const stats = { predicted: turn.predicted, observed, runEnded: ended, lateral: turn.lateral };
-    const metrics = {
-      classifier: turn.classifier,
-      adviceMs: turn.adviceMs,
-      downMove: down.event,
-      unpriced: turn.unpriced,
-    };
-    const shown = await Promise.all([
-      addToLedger($, router, 'activity', (record, now) => recordStore(record, stats, now)).catch(() => false),
-      addToLedger($, router, 'metrics', (record, now) => recordMetrics(record, { ...metrics, now })).catch(() => false),
-    ]);
-    const kinds = ['activity', 'metrics'].filter((_, i) => shown[i]);
-    if (kinds.length) await updateView($, router, ledgerView(router, kinds));
-  } catch {}
+    return { predicted: turn.predicted, observed, runEnded: ended, lateral: turn.lateral };
+  } catch {
+    return null;
+  }
+}
+
+// An outcome is independent of activity labels. With activity routing off, turns with no outcome event need no
+// metrics ledger call at all; even a no-op reducer might otherwise have to read the store.
+async function recordFinishedTurn($, router, turn, interrupted) {
+  const resets = router.statsResets;
+  if ((await $.session.id()) !== turn.sessionId || router.statsResets !== resets) return;
+  const held = router.afterDown;
+  const off = turn.offSwitches !== router.offSwitches;
+  const before = held?.sessionId === turn.sessionId ? held.watch : null;
+  const down = advanceDown(before, {
+    ...turn,
+    fallback: turn.fallback || !turn.sent,
+    interrupted,
+    off,
+  });
+  router.afterDown = down.after ? { sessionId: turn.sessionId, watch: down.after } : null;
+  turn.after = down.event;
+  const stats = turn.mode === 'off' ? null : await recordActivity($, router, turn);
+  if (router.statsResets !== resets) return;
+  const metrics = stats
+    ? { classifier: turn.classifier, adviceMs: turn.adviceMs, unpriced: turn.unpriced, ...down }
+    : down.event
+      ? down
+      : null;
+  const shown = await Promise.all([
+    stats &&
+      addToLedger($, router, 'activity', (record, now) => recordStore(record, stats, now), turn.sessionId).catch(
+        () => false,
+      ),
+    metrics &&
+      addToLedger(
+        $,
+        router,
+        'metrics',
+        (record, now) => recordMetrics(record, { ...metrics, now }),
+        turn.sessionId,
+      ).catch(() => false),
+  ]);
+  const kinds = ['activity', 'metrics'].filter((_, i) => shown[i]);
+  if (kinds.length) await updateView($, router, ledgerView(router, kinds));
 }
 
 // The session's open run ends with it; without this flush it is never counted.
@@ -4033,6 +4060,14 @@ function routedRequest(e, decision) {
   return request;
 }
 
+// A continuation can leave the route selected at turn start, even if it never returns a response.
+function rememberDispatch(router, turnId, request) {
+  const turn = router.turnActivities.get(turnId);
+  if (!turn) return;
+  if (request) turn.sent = true;
+  turn.lastRoute = request ? `${request.model}@${request.effort ?? 'session'}` : null;
+}
+
 async function* sendRouted($, router, e, next, step) {
   const { cfg, sessionId, nativeModel, context, availableModels, turn } = step;
   let { loop, loopVersion } = step;
@@ -4075,6 +4110,7 @@ async function* sendRouted($, router, e, next, step) {
       : probationOf(router, cfg, loop, request.model, Date.now());
   // Only a request on probation can be sent again, so only its failure's items are held back.
   const withheld = probation ? /** @type {unknown[]} */ ([]) : null;
+  rememberDispatch(router, e.turnId, loop.decision.route ? request : null);
   let response = yield* sendMain($, router, request, next, cfg, withheld);
   const unanswered = response?.stopReason === null && response.usage === null;
   if (probation && unanswered && !next.signal.aborted && (await $.session.id()) === sessionId) {
@@ -4096,6 +4132,7 @@ async function* sendRouted($, router, e, next, step) {
         // A trace holds one request per step, so a replay cannot follow this one.
         traceGap(router, cfg.routingEngine);
         router.lastRequested = request.model;
+        rememberDispatch(router, e.turnId, request);
         const published = announceStandIn($, router, e, { ...retry, decision: loop.decision });
         response = yield* sendMain($, router, request, next, cfg);
         await published;
@@ -4556,8 +4593,23 @@ const MANUAL_SWITCH_SOURCES = new Set(['picker', 'sdk']);
 
 // A person chose the session's model: routing turns off and keeps it.
 async function keepChosenModel($, router, reason) {
+  let saved = /** @type {Promise<boolean> | null} */ (null);
+  const sessionId = router.afterDown ? await $.session.id().catch(() => null) : null;
+  const held = router.afterDown;
+  if (held && sessionId === held.sessionId) {
+    const { event } = advanceDown(held.watch, { modelSwitch: true });
+    router.afterDown = null;
+    saved = addToLedger(
+      $,
+      router,
+      'metrics',
+      (record, now) => recordMetrics(record, { event, now }),
+      held.sessionId,
+    ).catch(() => false);
+  }
   await changeMode($, router, 'manual');
-  await updateView($, router, { nativeModel: await $.session.model(), ...(reason ? { reason } : {}) });
+  const metrics = (await saved) ? ledgerView(router, ['metrics']) : {};
+  await updateView($, router, { ...metrics, nativeModel: await $.session.model(), ...(reason ? { reason } : {}) });
 }
 
 // The request an API error ended, read as `StopFailure` arrives: by the time its hold is written, the next turn can
@@ -4930,12 +4982,9 @@ async function completeTurn($, router, e) {
     }
     router.prompts.delete(e.turnId);
     for (const key of router.decisions.keys()) if (key.includes(`:${e.turnId}:`)) router.decisions.delete(key);
-    // `off` asks nothing, so it records nothing; it only ends the watch after a cheaper activity move.
     router.turnActivities.delete(e.turnId);
     await placeRouteLine($, router, e, turn);
-    if (turn?.mode === 'off') {
-      if ((await $.session.id()) === turn.sessionId) router.afterDown = advanceDown(router.afterDown, turn).after;
-    } else if (turn) await recordActivity($, router, turn);
+    if (turn) await recordFinishedTurn($, router, turn, e.isAborted).catch(() => {});
     if (router.turnUsage.has(e.turnId)) await flushUsage($, router, e.turnId, turn?.switched ?? null);
   } finally {
     // The turn's rows leave it even when its bookkeeping failed, so none stay pending for the rest of the session.

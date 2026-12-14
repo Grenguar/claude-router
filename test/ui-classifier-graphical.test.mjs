@@ -25,7 +25,7 @@ const STORE = {
 const METRICS = {
   version: 1,
   latency: { jev: [0, 0, 0, 3, 15, 1, 1, ...Array(15).fill(0)] },
-  downMoves: { moves: 12, escalations: 1 },
+  afterDown: { moves: 12, escalated: 1, overridden: 0, interrupted: 0 },
 };
 const VIEW = {
   ...ROUTED,
@@ -245,7 +245,9 @@ for (const surface of SURFACES) {
       assert.equal(columns.length, 1, label);
       assert.ok(columns[0].props.width >= label.length, label);
     }
-    assert.equal(card(draw({ activityStore: null }, { surface }), 'Across sessions'), undefined);
+    assert.equal(card(draw({ activityStore: null, activityMetrics: null }, { surface }), 'Across sessions'), undefined);
+    const outcomesOnly = card(draw({ activityStore: null }, { surface }), 'Across sessions');
+    assert.deepEqual(texts(outcomesOnly), ['Across sessions', 'Cheaper → back up', '8%', '1 of 12 cheaper moves']);
   });
 
   test(`${surface}: cards show display words: no hotkey letters, glyph-led states or router.json keys`, () => {

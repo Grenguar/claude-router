@@ -687,7 +687,7 @@ test('Delete history clears usage, activity and subagent records, the session co
     version: 1,
     since: null,
     latency: {},
-    downMoves: { moves: 0, escalations: 0 },
+    afterDown: { moves: 0, escalated: 0, overridden: 0, interrupted: 0 },
     unpriced: { usage: 0, model: 0, ttl: 0, error: 0, comparison: 0 },
   });
 });

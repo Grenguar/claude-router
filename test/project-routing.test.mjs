@@ -150,6 +150,13 @@ for (const [field, patch] of [
   });
 }
 
+test('neither a project file nor a project store patch can disable secret redaction', () => {
+  const profile = loadConfig();
+  const patch = { context: { redactSecrets: false } };
+  assert.throws(() => applyRoutingPatch(profile, patch), /routing patch contains an unsupported setting/);
+  assert.throws(() => applyRoutingPatch(profile, patch, true), /routing patch contains an unsupported setting/);
+});
+
 test('only the store can select a known classifier without altering its definition', () => {
   const profile = loadConfig();
   assert.throws(() => applyRoutingPatch(profile, { classifier: 'new' }, true));
