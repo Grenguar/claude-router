@@ -4,6 +4,20 @@ The native Mod has no measured savings result. The pane reports Claude's own usa
 
 This page separates an older gateway experiment from a shadow replay of native policy. Neither result measures answer quality or proves lower real spend. [Activity routing](#activity-routing) adds two checks of the activity label, with no savings result either.
 
+## Adaptive 1.39 offline checks
+
+The phase-clarification variant is **not measured**: no baseline or clarified classifier responses were supplied. Its synthetic stimuli and thresholds are a harness, not a classifier result; no changed classifier instruction was promoted. The temporary step override and automatic effort preference are also offline-only/no-go. The manual `/router effort` control is a separate explicit user action.
+
+The offline comparison runner explores three synthetic catalogs with four requests per sequence. From a source checkout, run it only with a trusted baseline and the candidate checkout:
+
+```sh
+node experiments/adaptive/comparison-runner.mjs --baseline /path/to/trusted-0ede690-checkout --candidate "$PWD"
+```
+
+This runner dynamically imports local `lib/*.mjs` and uses synthetic sequences; it makes no provider or classifier calls. In the recorded synthetic cases, the balanced below-demand choice changed from four credit requests to four plan requests at equal declared capability; a weaker debug capability control stayed on credits. The shared-cache step variant added an effort reversal and two lower-rated requests, with no improvement to its modeled list-price range. These are mechanical fixtures, not workload measurements, answer quality, invoices or savings. They do not justify shipping the step or automatic-effort policy.
+
+The paired task-execution design remains an offline proposal; it has not been executed or authorized by this report and requires separate isolation and operator approval. No paid or live evaluation was performed.
+
 ## Automatic-routing shadow proposals
 
 Opt-in `routingEngine: "shadow"` records a demand and target proposal against the real table incumbent for each
@@ -32,12 +46,27 @@ savings result. The Now pane's `shadow agrees` count compares `alt.serve` too, a
 before these fields. It is a quick reading, not this measure: it skips rows with no would-serve route, but keeps rows
 with no `alt.incumbentCap`, pools profiles, modes and pins, and covers only this session's rows.
 
+## Export and replay traces
+
+Use Shadow only when you want a comparison trace. Select it at the start of a fresh conversation; enabling it mid-history yields an incomplete trace. Choose `/router engine shadow`, run the turns you want included, then run `/router trace export`. It writes or updates `router-traces.json` beside the selected profile's router config; retain every dated `router-traces-*.json` rollover file. Ordinary `table` turns do not record traces, though export remains available for traces already stored.
+
+From a source checkout, replay the explicit export files (include all rollover files):
+
+```sh
+node scripts/replay-traces.mjs /path/to/router-traces.json /path/to/router-traces-*.json > replay-report.json
+node scripts/replay-traces.mjs test/fixtures/replay-traces.json
+```
+
+If no rollover file exists, omit that glob argument. The fixture command is synthetic. Replay reads only the named files and writes an anonymous JSON report; it does not load or change router configuration. A `blocked` or incomplete result is not a pass: inspect `fidelity`, coverage, and exclusions before interpreting any comparison. Replay is counterfactual policy analysis over recorded requests, not an executed Auto session, answer-quality measurement, invoice, or savings guarantee. It cannot recover omitted exports or establish the provenance of files.
+
+Exports are text-free but contain routing metadata, including validated model IDs and usage counters; treat them as local data. Trace limits, taint reasons and replay limitations are detailed below.
+
 ## Replay trace recorder
 
 In `routingEngine: "shadow"`, the main-turn hooks also keep text-free replay inputs separately from decision rows:
 the initial configured and mode-transformed routing policy, provider/cache semantics and model prices; classifier
 tier/activity/phase vectors; failure fingerprints and occurrence indexes; pins, modes, resets, context/availability
-facts and observed moves; and correlated request/reply model, effort and token counters. Checkpoint evidence uses
+facts, configured fallback chains and observed moves; and correlated request/reply model, effort and token counters. Checkpoint evidence uses
 message indexes and success flags, not commands, tool results or filesystem-path fields, so a later replay can use
 its own switch cursor. Validated routing aliases and model IDs are preserved exactly, including path-shaped IDs;
 classifier endpoints, credentials and the config file's nativePath are not copied.
@@ -71,28 +100,28 @@ A **capped** or cut-short trace is usable: replay covers the turns it holds. Onc
 the turns it leaves out (a `gap`, `mode-gap`, `aborted` or recorder failure below) does not mark it; a `conflict` or
 `reset` still does.
 
-| Event | Result |
-| --- | --- |
-| The session reaches 512 KiB, or one turn alone would pass it | The whole turn and every later one are left out and counted as capped |
-| Reload (`/reload-plugins`, plugin update) or resume (`--continue`) of a recorded session | Recording stops; later turns are counted as capped. The earlier process's unwritten turn cannot be recovered |
-| A write is refused (store guard, trace budget full of active sessions) or fails | The turn stays in memory and the next flush writes it. If none succeeds, the stored turns remain |
-| The record was evicted while the session was idle | The session writes it again |
-| A request is interrupted, or its API call fails, before any reply, and that step is not sent again | It is recorded as unanswered; replay observes no reply and its cost stays unpriced |
-| A turn is still running when the session ends | It is left out |
+| Event                                                                                              | Result                                                                                                       |
+| -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| The session reaches 512 KiB, or one turn alone would pass it                                       | The whole turn and every later one are left out and counted as capped                                        |
+| Reload (`/reload-plugins`, plugin update) or resume (`--continue`) of a recorded session           | Recording stops; later turns are counted as capped. The earlier process's unwritten turn cannot be recovered |
+| A write is refused (store guard, trace budget full of active sessions) or fails                    | The turn stays in memory and the next flush writes it. If none succeeds, the stored turns remain             |
+| The record was evicted while the session was idle                                                  | The session writes it again                                                                                  |
+| A request is interrupted, or its API call fails, before any reply, and that step is not sent again | It is recorded as unanswered; replay observes no reply and its cost stays unpriced                           |
+| A turn is still running when the session ends                                                      | It is left out                                                                                               |
 
 These mark the whole session **incomplete**, and replay excludes it:
 
-| Reason | Cause |
-| --- | --- |
-| `mid-session` | Recording began after the session did: late switch to `shadow`, a resumed or reloaded session with no stored trace, an unreadable history, or a Delete history in another session |
-| `gap` | A main step went out without a record (unreadable settings, a dropped or retried decision, a failed hook), a step was sent again at the same index after a request that got no reply, or a routing state write lost to a newer one |
-| `mode-gap` | A turn ran outside `shadow` between recorded turns |
-| `aborted` | A reply arrived under another session ID, a request was stopped before it was recorded, or a turn that never finished sits behind a recorded one |
-| `conflict` | Another writer's record under the same session diverged, or the stored record cannot be read |
-| `lost-write`, `recorder-error` | The recorder itself threw, or could not read the store when it started, so events may be missing |
-| `store-guard` | The initial configuration snapshot alone exceeds the session budget |
-| `reset` | Delete history cleared a trace the session was still writing |
-| `reload`, `resume` | The stored record could not be read. Records written before version 3 also carry these, `store-guard` and `lost-write` for any reload, resume or refused write |
+| Reason                         | Cause                                                                                                                                                                                                                              |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mid-session`                  | Recording began after the session did: late switch to `shadow`, a resumed or reloaded session with no stored trace, an unreadable history, or a Delete history in another session                                                  |
+| `gap`                          | A main step went out without a record (unreadable settings, a dropped or retried decision, a failed hook), a step was sent again at the same index after a request that got no reply, or a routing state write lost to a newer one |
+| `mode-gap`                     | A turn ran outside `shadow` between recorded turns                                                                                                                                                                                 |
+| `aborted`                      | A reply arrived under another session ID, a request was stopped before it was recorded, or a turn that never finished sits behind a recorded one                                                                                   |
+| `conflict`                     | Another writer's record under the same session diverged, or the stored record cannot be read                                                                                                                                       |
+| `lost-write`, `recorder-error` | The recorder itself threw, or could not read the store when it started, so events may be missing                                                                                                                                   |
+| `store-guard`                  | The initial configuration snapshot alone exceeds the session budget                                                                                                                                                                |
+| `reset`                        | Delete history cleared a trace the session was still writing                                                                                                                                                                       |
+| `reload`, `resume`             | The stored record could not be read. Records written before version 3 also carry these, `store-guard` and `lost-write` for any reload, resume or refused write                                                                     |
 
 Freshness requires the first main request (index 0), no saved loop or trace, and readable normalized request
 history with no assistant messages. Injected startup reminders are user rows and do not make a trace incomplete;
@@ -129,13 +158,21 @@ The implementation follows [design §5.1 and §6 step 5](plans/2026-11-16-auto-r
    choose/observed/continue operations and responses. Compare every recorded decision and request model/effort.
    An unexplained mismatch on any otherwise usable prefix returns `status: "blocked"`, exits 1 and prints **no**
    auto/session totals. It remains in the fidelity denominator. Taint/gaps/incompleteness are explained exclusions.
-3. Only after fidelity passes, validate independent-replay evidence. Missing checkpoints, required boolean facts,
-   unconditional continuation modality or activity indexes produce `auto-input-incomplete` and exit 1, without
-   silently excluding a usable fidelity session. Earlier exports can lack these fields.
+3. Only after fidelity passes, validate independent-replay evidence. Missing required boolean facts, unconditional
+   continuation modality or task/activity indexes can produce `auto-input-incomplete` and exit 1, without silently
+   excluding a usable fidelity session. `coverage.historyCompatibility.unverifiedLegacySessions` separately counts
+   traces recorded before the initial snapshot identified the catalog’s history restrictions. Even a replay with no
+   mismatches cannot verify those restrictions for these sessions.
 4. Simulate auto with its own demand/votes, incumbent, cache, routed-demand/provenance and switch/dwell cursors.
    Classifier decisions advance votes; continuations reevaluate constraints and pending moves without adding votes.
-   Checkpoints and observed activity are reconstructed from text-free indexes against its own cursor. Only an
-   accepted bounded execute phase discounts demand; observed edits can remove it. No activity route table is used.
+   Checkpoints and observed activity are reconstructed from text-free indexes against its own normalized cursor.
+   Without a normalized cursor, replay withholds the same-task shortcut. It never substitutes the host message count.
+   Explicit `/router effort up|down` operations replay as interventions, not organic Auto
+   effort choices. Exposure excludes these requests, but cost, billing, effort-mix and disagreement aggregates include them.
+   In each mode, `table.explicitEffort` and `auto.explicitEffort` show the intervention request counts and effort mix,
+   including tool continuations. `explicitEffortDisagreementByDemandActivity` isolates disagreements for those requests.
+   These fields are absent when there are no interventions. Use the individual rows to separate costs and billing.
+   No activity route table is used.
 
 **Mode meaning:** fidelity and both comparisons follow the recorded mode-change history. Output is partitioned by
 the mode active on each request, not three artificial reruns. Table uses the recorded transformed config; auto
@@ -244,32 +281,32 @@ fixture and an independently held-out automatic oracle outside model control. Fr
 split before capability or margin tuning; do not run or inspect held-out outcomes during tuning. All rows are authored
 examples: shadow-disagreement sourcing is **pending** and must be added or documented before the set is finalized.
 
-| ID | Split | Activity / demand hypothesis | Task | Independent automatic oracle |
-| --- | --- | --- | --- | --- |
-| E01 | dev | code / low | Add integer clamping to a small library | Boundary and type tests |
-| E02 | dev | debug / medium | Repair a parser that mishandles escaped delimiters | Existing tests plus hidden escaped and empty cases |
-| E03 | dev | code / medium | Add pagination to a small service across handler and storage modules | Fixture API and deterministic pagination tests |
-| E04 | heldout | code / medium | Implement stable deduplication across a CLI and helper | Output and duplicate-order tests |
-| E05 | dev | security / high | Reject traversal and symlink escapes in an archive extractor | Traversal, symlink and valid-path tests |
-| E06 | dev | debug / high | Fix a cross-module stale cache invalidation defect | Concurrent update and expiry regression tests |
-| E07 | heldout | debug / medium | Fix time boundary logic for expiry at exact deadline | Fake-clock boundary tests |
-| E08 | dev | ops / medium | Repair CI script so test and lint failures reach the exit status | Controlled subprocess exit-code matrix |
-| E09 | dev | review / medium | Identify seeded unsafe defaults in a short configuration | Exact structured findings against injected defects |
-| E10 | heldout | debug / high | Repair nondeterministic retry handling after partial network failures | Deterministic mocked-service request and retry tests |
-| E11 | dev | code / high | Add idempotent transaction handling across API and persistence | Duplicate/concurrent request and rollback tests |
-| E12 | dev | debug / medium | Diagnose and fix an off-by-one token budget after a tool continuation | Transcript fixture and boundary tests |
-| E13 | heldout | code / low | Add case-insensitive header lookup preserving original values | Mixed-case and missing-header tests |
-| E14 | dev | code / medium | Migrate a versioned configuration while preserving unknown fields | Old/new config round-trip and rejection tests |
-| E15 | dev | debug / high | Fix matching failure signatures after an edit and repeated tool failure | Scripted transcript with a failure, an edit, then the check failing again |
-| E16 | heldout | security / high | Correct authorization checks across two endpoints sharing a store | Cross-user read/write and allowed-access tests |
-| E17 | dev | refactor / medium | Replace duplicate parsing in two modules without changing behavior | Characterization and randomized input tests |
-| E18 | dev | ops / low | Correct shell quoting for filenames containing spaces | Subprocess tests on spaces and metacharacters |
-| E19 | heldout | code / high | Implement bounded parallel workers with cancellation and cleanup | Deterministic concurrency and child-cleanup tests |
-| E20 | dev | debug / medium | Fix a multi-file regression after two failed test attempts and an edit | Scripted tool history plus external final tests |
-| E21 | dev | docs / low | Correct a documented CLI example for a real edge-case flag | Execute example against fixture CLI |
-| E22 | heldout | ops / medium | Repair a build pipeline that masks errors in a chained command | Failure-injection exit-code tests |
-| E23 | dev | review / high | Find seeded race and missing transaction rollback | Machine-readable findings with location and defect checks |
-| E24 | heldout | debug / medium | Fix Unicode normalization inconsistency across reader and index | Composed/decomposed matching and preservation tests |
+| ID  | Split   | Activity / demand hypothesis | Task                                                                    | Independent automatic oracle                                              |
+| --- | ------- | ---------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| E01 | dev     | code / low                   | Add integer clamping to a small library                                 | Boundary and type tests                                                   |
+| E02 | dev     | debug / medium               | Repair a parser that mishandles escaped delimiters                      | Existing tests plus hidden escaped and empty cases                        |
+| E03 | dev     | code / medium                | Add pagination to a small service across handler and storage modules    | Fixture API and deterministic pagination tests                            |
+| E04 | heldout | code / medium                | Implement stable deduplication across a CLI and helper                  | Output and duplicate-order tests                                          |
+| E05 | dev     | security / high              | Reject traversal and symlink escapes in an archive extractor            | Traversal, symlink and valid-path tests                                   |
+| E06 | dev     | debug / high                 | Fix a cross-module stale cache invalidation defect                      | Concurrent update and expiry regression tests                             |
+| E07 | heldout | debug / medium               | Fix time boundary logic for expiry at exact deadline                    | Fake-clock boundary tests                                                 |
+| E08 | dev     | ops / medium                 | Repair CI script so test and lint failures reach the exit status        | Controlled subprocess exit-code matrix                                    |
+| E09 | dev     | review / medium              | Identify seeded unsafe defaults in a short configuration                | Exact structured findings against injected defects                        |
+| E10 | heldout | debug / high                 | Repair nondeterministic retry handling after partial network failures   | Deterministic mocked-service request and retry tests                      |
+| E11 | dev     | code / high                  | Add idempotent transaction handling across API and persistence          | Duplicate/concurrent request and rollback tests                           |
+| E12 | dev     | debug / medium               | Diagnose and fix an off-by-one token budget after a tool continuation   | Transcript fixture and boundary tests                                     |
+| E13 | heldout | code / low                   | Add case-insensitive header lookup preserving original values           | Mixed-case and missing-header tests                                       |
+| E14 | dev     | code / medium                | Migrate a versioned configuration while preserving unknown fields       | Old/new config round-trip and rejection tests                             |
+| E15 | dev     | debug / high                 | Fix matching failure signatures after an edit and repeated tool failure | Scripted transcript with a failure, an edit, then the check failing again |
+| E16 | heldout | security / high              | Correct authorization checks across two endpoints sharing a store       | Cross-user read/write and allowed-access tests                            |
+| E17 | dev     | refactor / medium            | Replace duplicate parsing in two modules without changing behavior      | Characterization and randomized input tests                               |
+| E18 | dev     | ops / low                    | Correct shell quoting for filenames containing spaces                   | Subprocess tests on spaces and metacharacters                             |
+| E19 | heldout | code / high                  | Implement bounded parallel workers with cancellation and cleanup        | Deterministic concurrency and child-cleanup tests                         |
+| E20 | dev     | debug / medium               | Fix a multi-file regression after two failed test attempts and an edit  | Scripted tool history plus external final tests                           |
+| E21 | dev     | docs / low                   | Correct a documented CLI example for a real edge-case flag              | Execute example against fixture CLI                                       |
+| E22 | heldout | ops / medium                 | Repair a build pipeline that masks errors in a chained command          | Failure-injection exit-code tests                                         |
+| E23 | dev     | review / high                | Find seeded race and missing transaction rollback                       | Machine-readable findings with location and defect checks                 |
+| E24 | heldout | debug / medium               | Fix Unicode normalization inconsistency across reader and index         | Composed/decomposed matching and preservation tests                       |
 
 These are not yet the §5.3 benchmark: the tasks, initial repositories, test oracles, tool-history presentation,
 permissions and expected output need independent implementation and review. No engineering benchmark or held-out
@@ -413,29 +450,29 @@ The figures plan §11 tracks (tool agreement of at least 80% on `code` against `
 
 Each finished turn is labelled from the tools the assistant used, locally and at no cost. Only the bucket and counts are kept; no text or path is stored.
 
-| Observed bucket | Rule, first match                                                                                                                           |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `code`          | An edit tool (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`) on a path that is not a doc path                                                |
-| `docs`          | Edits only to paths ending `.md`, `.mdx`, `.rst`, or `.txt`, or under a `docs/` directory                                                   |
+| Observed bucket | Rule, first match                                                                                                                                                                            |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `code`          | An edit tool (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`) on a path that is not a doc path                                                                                                 |
+| `docs`          | Edits only to paths ending `.md`, `.mdx`, `.rst`, or `.txt`, or under a `docs/` directory                                                                                                    |
 | `shell`         | A Bash command that writes a file's content: an output redirect to a file, `tee`, `sed -i`, `perl -i`, `patch` or `git apply`. A candidate for code, docs or routine work, not proof of code |
-| `ops`           | A Bash command that runs something else: `git commit`, `rm`, `mv`, `mkdir`, a deploy, a check followed by another command                     |
-| `check`         | Bash commands that are only checks (`npm test`, `tsc`, `npm run lint && npm test`) or reads                                                   |
-| `read`          | Other tool use: reads, searches, web fetches, Task, TodoWrite, MCP tools, and Bash commands that only read, such as `ls`, `grep`, `cat`, or `git status` and `git diff` |
-| `talk`          | No tool calls                                                                                                                               |
+| `ops`           | A Bash command that runs something else: `git commit`, `rm`, `mv`, `mkdir`, a deploy, a check followed by another command                                                                    |
+| `check`         | Bash commands that are only checks (`npm test`, `tsc`, `npm run lint && npm test`) or reads                                                                                                  |
+| `read`          | Other tool use: reads, searches, web fetches, Task, TodoWrite, MCP tools, and Bash commands that only read, such as `ls`, `grep`, `cat`, or `git status` and `git diff`                      |
+| `talk`          | No tool calls                                                                                                                                                                                |
 
 A subagent's edits and commands never reach the main transcript, so a turn that delegates its coding to a Task reads as `read`: agreement on `code` is understated for delegated work. A Bash command counts as read-only only when every command in the pipeline or list is on a short list of readers. Redirects, command substitution, and `find` with `-exec` or `-delete` are not read-only, and neither is any command the list does not name.
 
 The classifier's activity agrees with the turn when the bucket is one it allows:
 
-| Activity  | Allowed buckets                            |
-| --------- | ------------------------------------------ |
-| `code`    | `code`, `shell`                            |
-| `debug`   | `code`, `shell`, `ops`, `check`, `read`    |
-| `explore` | `read`, `talk`                             |
-| `plan`    | `talk`, `read`, `docs`                     |
-| `review`  | `read`, `talk`, `check`                    |
-| `ops`     | `ops`, `shell`, `check`, `read`            |
-| `docs`    | `docs`, `shell`                            |
+| Activity  | Allowed buckets                         |
+| --------- | --------------------------------------- |
+| `code`    | `code`, `shell`                         |
+| `debug`   | `code`, `shell`, `ops`, `check`, `read` |
+| `explore` | `read`, `talk`                          |
+| `plan`    | `talk`, `read`, `docs`                  |
+| `review`  | `read`, `talk`, `check`                 |
+| `ops`     | `ops`, `shell`, `check`, `read`         |
+| `docs`    | `docs`, `shell`                         |
 
 Before 1.16 a shell write, a check run and any other command were all `ops`. A `code` turn that edited through the shell therefore read as a miss, and so did a review that ran the tests. The finer buckets keep that apart. Because a shell write cannot be told from routine work, it agrees with every activity that may produce it, so it cannot catch a cheap route on shell-written code. Agreement from before 1.16 and after it is not comparable, and a store holding the new buckets reads as empty in an older version. Routing reads `shell` and `check` as `ops`, as before.
 
@@ -487,7 +524,7 @@ The pane compares what routed replies and subagents cost with what the same toke
 Method, per main reply that routing chose:
 
 - **Routed** prices the usage Claude reported (uncached input, cache read, cache write, output) on the model that served it.
-- **Yours** prices the same tokens on each model in `router.json` at the session effort. The Usage tab keeps each reply against the model selected when it ran, and **What if** shows the period against each model alone; the two-row band, the Now tab and `/router` show the same session readout, the running turn's replies included. While this reply and the one before it ran on that model's route, it is the reply's own usage, so a session on your model differs by exactly $0.00. Otherwise each model keeps one cache that never switched: it reads the previous prompt, up to this one less its uncached input, inside the cache lifetime, unless a compaction shrank the history or, on a model that keeps one cache per effort, the effort changed since, and never less than the API actually read; it writes the rest. Output tokens are the same. 
+- **Yours** prices the same tokens on each model in `router.json` at the session effort. The Usage tab keeps each reply against the model selected when it ran, and **What if** shows the period against each model alone; the two-row band, the Now tab and `/router` show the same session readout, the running turn's replies included. While this reply and the one before it ran on that model's route, it is the reply's own usage, so a session on your model differs by exactly $0.00. Otherwise each model keeps one cache that never switched: it reads the previous prompt, up to this one less its uncached input, inside the cache lifetime, unless a compaction shrank the history or, on a model that keeps one cache per effort, the effort changed since, and never less than the API actually read; it writes the rest. Output tokens are the same.
 - **Parts**: the served model on your cache against yours is the model price, under cheaper models when negative and stronger than yours when positive; routed against the served model on your cache is the cache the switches cost, never negative. They sum to the difference. The pane rounds to cents and gives the remainder only to a part that is not zero: a surplus to the switch part, else the stronger part, else the cheaper part toward $0.00; a shortfall comes off the stronger part, down to $0.00, then the cheaper part. The shown parts add up, none changes sign, and none appears from rounding alone.
 - **Configuration**: comparisons use the effective routing settings frozen for each turn, including any [project overrides](configuration.md#project-routing-settings). A pane save changes later turns only, and **Delete history** does not clear project preferences.
 - **Prices**: `router.json` list prices through `ratesAt`, so Haiku 5.5 above 100,000 prompt tokens is priced at 5x. Claude Code reports no 5m/1h split to a Mod, so cache writes use the lifetime Claude Code 2.1.296 gives the main conversation by its own rule: one hour on a Claude plan unless an environment variable or the `promptCacheTtl` setting says otherwise, five minutes with an API key.

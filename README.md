@@ -11,14 +11,22 @@
 </picture>
 
 ```mermaid
-flowchart LR
-  A["1 · Prompt<br/>“why does this test fail?”<br/>your classifier rates tier and activity"]
-  B["2 · Route<br/>Opus 5.5 · xhigh<br/>local rules weigh cache, context, holds, policy"]
-  C["3 · Turn<br/>Claude Code runs it<br/>the band shows the route and why"]
-  A --> B --> C
+flowchart TB
+  P["Prompt: “why does this test fail?”<br/>Classifier returns tier + activity"] --> C["Build eligibility from context,<br/>availability, holds and policy"]
+  C --> E{"Engine"}
+  E -->|Table · default| T["Configured tier/activity route"]
+  E -->|Auto · opt-in| A["Rank eligible candidates<br/>by demand + mode"]
+  E -->|Shadow · opt-in| S["Table route after its gates;<br/>Auto proposal is comparison only"]
+  T --> G["Engine policy and move gates"]
+  A --> G
+  G --> R["Actual request"]
+  S --> R
+  R --> O["Band, decisions and<br/>optional Shadow trace"]
 ```
 
-_Illustrative example. No proxy; prompt text goes to the classifier you choose._
+Eligibility filters candidates before Auto ranks them; a selected target still needs ordinary move evidence. Table applies its own route and move policy. Shadow sends the Table route and records an Auto proposal. The example prompt goes to the classifier you choose; Router does not proxy model requests.
+
+_Illustrative example._
 
 ## Quick start
 
@@ -32,6 +40,10 @@ claude --model claude-haiku-5-5
 
 In Claude Code, run `/plugin configure router` and save the credentials. Jev is the default classifier; to use another, select it on the **Classifier** tab of the `/router` pane. Before the first turn, the band above the prompt shows a dim tier meter, the model, `ready` and the routing mode, such as `balanced`. Send a prompt. `/router off` stops routing. [Desktop app and VS Code set-up](docs/user-guide.md#start-a-session).
 
+### From defaults to Auto
+
+Table remains the default. Shadow compares without changing the Table request; Auto changes live selection only when explicitly enabled. Engine selection persists as a project/profile override and applies from the next turn. For safe setup, rollback, tuning and trace limits, follow the [user guide](docs/user-guide.md#choose-a-routing-path).
+
 ## See where your turns went
 
 <table>
@@ -40,10 +52,10 @@ In Claude Code, run `/plugin configure router` and save the credentials. Jev is 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/desktop-pane-now-dark.png">
-  <img src="docs/images/desktop-pane-now-light.png" alt="The Now tab of the pane: the next turn route with a pin button per tier, plan usage bars, context and cache, and this session's cost against no routing with a strip of replies by tier.">
+  <img src="docs/images/desktop-pane-now-light.png" alt="The Now tab: the current route, next-turn effort and a pin button per tier, plan usage bars, context and cache, and this session's cost against no routing with a strip of replies by tier.">
 </picture>
 
-_Now: the next turn's route and why, plan usage, context, this session. Sample data._
+_Now: the current route and why, next-turn controls, plan usage, context and this session. Sample data._
 
 </td>
 <td width="50%" valign="top">
@@ -65,14 +77,15 @@ Savings and answer quality are not measured; costs shown are list-price estimate
 
 ## Control it
 
-| To                                 | Do                                                                                       |
-| ---------------------------------- | ---------------------------------------------------------------------------------------- |
-| Open the pane                      | `/router`, or **Router** on the band                                                     |
-| Turn routing on or off             | `/router on`, `/router off`                                                              |
-| Pin the next turn to a tier        | `/router pin <micro\|low\|medium\|high>`, or the pin control                             |
-| Lean cheaper or stronger           | `/router mode cost\|balanced\|quality`                                                   |
-| Move one turn from the prompt      | Start it with `morethink`, `highthink`, `maxthink`, `lessthink`, `lowthink` or `nothink` |
-| See why each turn ran where it did | `/router decisions`                                                                      |
+| To                                                  | Do                                                                                       |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Open the pane                                       | `/router`, or **Router** on the band                                                     |
+| Turn routing on or off                              | `/router on`, `/router off`                                                              |
+| Pin the next turn to a tier                         | `/router pin <micro\|low\|medium\|high>`, or the pin control                             |
+| Lean cheaper or stronger                            | `/router mode cost\|balanced\|quality`                                                   |
+| Change effort on the last served model for one turn | `/router effort up\|down` (or `cancel`)                                                  |
+| Move one turn from the prompt                       | Start it with `morethink`, `highthink`, `maxthink`, `lessthink`, `lowthink` or `nothink` |
+| See why each turn ran where it did                  | `/router decisions`                                                                      |
 
 ## Classifiers and privacy
 
