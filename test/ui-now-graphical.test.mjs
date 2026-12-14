@@ -1,4 +1,4 @@
-// The Now tab on desktop, VS Code and mobile: cards for Next turn, Plan usage beside Context when the pane is wide,
+// The Now tab on desktop, VS Code and mobile: cards for Current route, Plan usage beside Context when the pane is wide,
 // This session and Recent decisions. The terminal rows are pinned by ui-golden.test.mjs.
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -39,8 +39,8 @@ const all = (tree) => texts(tree).join('\n');
 for (const surface of SURFACES) {
   test(`${surface}: each pin is its tier meter, a Button named by its route and its support; none primary with no pin`, () => {
     const tree = draw({}, { surface });
-    const next = card(tree, 'Next turn');
-    assert.ok(next, 'Next turn card');
+    const next = card(tree, 'Current route');
+    assert.ok(next, 'Current route card');
     const labels = {};
     for (const tier of ['micro', 'low', 'medium', 'high']) {
       const pin = byKey(next, `pin-${tier}`);
@@ -92,7 +92,7 @@ for (const surface of SURFACES) {
   });
 
   test(`${surface}: a pin without a reading draws no percent and no dash`, () => {
-    const next = card(draw({ probabilities: null }, { surface }), 'Next turn');
+    const next = card(draw({ probabilities: null }, { surface }), 'Current route');
     const group = (tier) => find(next, (n) => kids(n).includes(byKey(next, `pin-${tier}`)))[0];
     assert.deepEqual(
       kids(group('low')).map((n) => n.type),
@@ -112,7 +112,7 @@ for (const surface of SURFACES) {
     const tree = unique(
       renderPanel(ELEMENTS, config, { ...RICH }, CLAUDE, actions, { columns: 60, now: NOW, surface }),
     );
-    const next = card(tree, 'Next turn');
+    const next = card(tree, 'Current route');
     const pin = byKey(next, 'pin-low');
     assert.ok(pin.props.label.length > 40, pin.props.label);
     assert.equal(kids(pin)[0].props.wrap, 'truncate-end');
@@ -123,7 +123,7 @@ for (const surface of SURFACES) {
 
   test(`${surface}: a pending pin is shown on its button, which unpins on a second press, with no extra row`, () => {
     const tree = draw({ pendingPin: 'low' }, { surface });
-    const next = card(tree, 'Next turn');
+    const next = card(tree, 'Current route');
     // Only the pending pin is primary; the current tier (high) keeps its word and stays secondary.
     assert.deepEqual(
       ['micro', 'low', 'medium', 'high'].filter((tier) => byKey(next, `pin-${tier}`).props.variant === 'primary'),
@@ -134,7 +134,7 @@ for (const surface of SURFACES) {
     assert.ok(texts(high).some((t) => /^current/.test(t)));
     assert.equal(byKey(tree, 'unpin'), undefined);
     assert.doesNotMatch(all(tree), /⏵|unpin/);
-    const plain = card(draw({}, { surface }), 'Next turn');
+    const plain = card(draw({}, { surface }), 'Current route');
     assert.equal(kids(next).length, kids(plain).length);
     calls.length = 0;
     byKey(next, 'pin-low').props.onPress();
@@ -143,10 +143,10 @@ for (const surface of SURFACES) {
   });
 
   test(`${surface}: the headline is the route with the why line, and a turn without a tier says so`, () => {
-    const next = card(draw({ reason: 'upgrade' }, { surface }), 'Next turn');
+    const next = card(draw({ reason: 'upgrade' }, { surface }), 'Current route');
     assert.ok(texts(next).includes('Opus 5.5 · xhigh'));
     assert.match(all(next), /Jev 88% ≥ 82% · switch ≈ \$0\.48/);
-    const first = card(draw({ tier: null, reason: null, probabilities: null }, { surface }), 'Next turn');
+    const first = card(draw({ tier: null, reason: null, probabilities: null }, { surface }), 'Current route');
     assert.ok(texts(first).includes('No routed turn yet — the first reply sets the route.'));
     assert.ok(byKey(first, 'pin-high'), 'pins stay without a tier');
   });
@@ -351,7 +351,7 @@ for (const surface of SURFACES) {
   });
 }
 
-// The desktop reference (variant D): every Now section is a bordered card, and the Next turn card holds the pin head,
+// The desktop reference (variant D): every Now section is a bordered card, and the Current route card holds the pin head,
 // the four pins and the note where other models are chosen. The graphical Now keeps one Button per tier rather than the
 // terminal's Select: Elements.mobile has no Select, and the Buttons carry the Svg meter and each tier's support.
 for (const surface of SURFACES)
@@ -359,7 +359,7 @@ for (const surface of SURFACES)
     const tree = draw({}, { surface });
     const cardOf = (title) => card(tree, title);
     const table = [
-      ['Next turn', ['Pin next turn to a tier · now Opus 5.5 · xhigh', 'Other models: /model, with routing off']],
+      ['Current route', ['Pin next turn to a tier', 'Other models: /model, with routing off']],
       ['Plan usage', []],
       ['Context', []],
       ['This session', []],
@@ -370,16 +370,14 @@ for (const surface of SURFACES)
       assert.equal(section.props.borderStyle, 'round', title);
       for (const line of words) assert.ok(texts(section).includes(line), `${title}: ${line}`);
     }
-    const next = cardOf('Next turn');
+    const next = cardOf('Current route');
     const children = texts(next);
     const buttons = ['micro', 'low', 'medium', 'high'].map((tier) => byKey(next, `pin-${tier}`));
     assert.deepEqual(
       buttons.map((b) => b.type),
       ['Button', 'Button', 'Button', 'Button'],
     );
-    assert.ok(
-      children.indexOf('Pin next turn to a tier · now Opus 5.5 · xhigh') < children.indexOf(buttons[0].props.label),
-    );
+    assert.ok(children.indexOf('Pin next turn to a tier') < children.indexOf(buttons[0].props.label));
     assert.ok(children.indexOf(buttons[3].props.label) < children.indexOf('Other models: /model, with routing off'));
     // Every border on the tab is the card's round one.
     assert.ok(find(tree, (n) => n.props.borderStyle).every((n) => n.props.borderStyle === 'round'));
@@ -397,7 +395,7 @@ const HELD = {
 };
 
 for (const surface of SURFACES) {
-  test(`${surface}: a Held out card after Next turn lists each hold with its cause, end, covered models and Release`, () => {
+  test(`${surface}: a Held out card after Current route lists each hold with its cause, end, covered models and Release`, () => {
     const tree = draw(HELD, { surface });
     const held = card(tree, 'Held out');
     assert.ok(held, 'Held out card');
@@ -413,7 +411,7 @@ for (const surface of SURFACES) {
       assert.ok(words.includes(line), line);
     assert.ok(words.at(-1)?.startsWith('Fallback chains are set in router.json → fallbacks.'));
     const titles = find(tree, (n) => n.props.borderStyle === 'round').map((n) => texts(kids(n)[0])[0]);
-    assert.ok(titles.indexOf('Next turn') < titles.indexOf('Held out'));
+    assert.ok(titles.indexOf('Current route') < titles.indexOf('Held out'));
     assert.ok(titles.indexOf('Held out') < titles.indexOf('Plan usage'));
   });
 
@@ -443,7 +441,7 @@ for (const surface of SURFACES) {
   test(`${surface}: the why line names the held model and the chain step`, () => {
     const next = card(
       draw({ ...HELD, reason: 'model-held', fallback: { from: 'opus', step: 1, of: 2 } }, { surface }),
-      'Next turn',
+      'Current route',
     );
     assert.ok(texts(next).some((line) => line.startsWith('↷ Opus 5.5 held · fallback 1 of 2')));
   });

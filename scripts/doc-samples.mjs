@@ -1,7 +1,9 @@
 // Sample views, configs and usage records the doc-picture scripts draw from, so the terminal SVGs
 // (render-doc-images.mjs) and the desktop PNGs (render-desktop-images.mjs) show the same session.
+import { assessCandidates, selectTarget } from '../lib/auto-engine.mjs';
 import { loadConfig } from '../lib/config.mjs';
 import { decisionRow, endRow, failureRow } from '../lib/decisions.mjs';
+import { routeEvidence } from '../lib/route-evidence.mjs';
 import { emptySubagentStore, recordAgent, spawnRecord } from '../lib/subagents.mjs';
 import { routeDraftOf } from '../lib/ui/model/draft.mjs';
 import { emptyUsage, mergeUsage, recordUsage, replyEntry } from '../lib/usage.mjs';
@@ -353,6 +355,21 @@ const usageView = (props) => ({
 // The shadow engine, whose turns keep RECENT DECISIONS on the Now tab: three turns of this session, the first moved up
 // mid-turn with shadow proposing another route, the second with an API error that held the model out.
 export const shadowConfig = { ...config, routingEngine: 'shadow' };
+const facts = {
+  contextTokens: base.contextTokens,
+  effort: base.effort,
+  models: {},
+  dwellAllowed: true,
+  downAllowed: true,
+};
+const candidates = assessCandidates({
+  config: shadowConfig,
+  facts,
+  now: NOW,
+  nativeModel: yours.nativeModel,
+  incumbent: { model: 'opus', effort: 'xhigh' },
+});
+const target = selectTarget({ candidates, demand: 1 });
 const MIN = 60_000;
 const decided = (tier, model, effort, reason, extra = {}) => ({
   tier,
@@ -388,7 +405,7 @@ const decisionRows = [
   decisionRow({
     at: NOW - MIN,
     kind: 'start',
-    decision: decided('low', 'claude-haiku-5-5', 'high', 'downgrade'),
+    decision: decided('low', 'claude-haiku-5-5', 'high', 'downgrade', { activity: 'explore' }),
     ...shadowAlt('haiku@high', 0, 0.02),
   }),
 ];
@@ -412,6 +429,29 @@ export const paneViews = {
     strip,
     subagentSession: SESSION_AGENTS,
     decisionRows,
+    activity: 'explore',
+    activityChoice: 'explore',
+    activityProbabilities: { explore: 0.95, code: 0.05 },
+    selectedModel: 'claude-haiku-5-5',
+    actualModel: 'claude-haiku-5-5',
+    tier: 'low',
+    effort: 'high',
+    reason: 'downgrade',
+    estimate: null,
+    probabilities: { low: 0.99, medium: 0.01 },
+    routeSnapshot: {
+      engine: 'shadow',
+      route: `${target.route.model}@${target.route.effort}`,
+      targetReason: target.reason,
+      outcome: target.outcome,
+      demand: 1,
+      requirement: target.requirement,
+      capability: target.capability,
+      serve: 'haiku@high',
+      move: 'downgrade',
+      ...routeEvidence(candidates, target, facts),
+    },
+    routeDetails: true,
   },
   routes: { ...base, tab: 'routes', routeDraft: draft, routeCell: 'code.high' },
   policy: {

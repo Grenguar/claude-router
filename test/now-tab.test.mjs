@@ -38,14 +38,15 @@ const PLAN = {
   ],
 };
 
-test('next turn names the tier meter, the route and why, then pins from one dropdown under what it offers', () => {
+test('Current route names the tier meter, the route and why, then pins from one dropdown under what it offers', () => {
   const probabilities = { high: 0.88, medium: 0.07, low: 0.03 };
-  assert.deepEqual(after(lines({ probabilities, reason: 'upgrade' }), 'NEXT TURN', 7), [
-    'NEXT TURN',
-    '  ▂▄▆█  Opus 5.5 · xhigh',
+  assert.deepEqual(after(lines({ probabilities, reason: 'upgrade' }), 'CURRENT ROUTE', 8), [
+    'CURRENT ROUTE',
+    '  ▂▄▆█  Opus 5.5 · xhigh · plan',
     '  why   ↑ needs stronger',
-    '  pin next turn to a tier · now Opus 5.5 · xhigh',
-    '    none ▾',
+    'NEXT TURN',
+    '  Effort    [ − ][ + ]',
+    '  Pin tier  none ▾',
     '    other models: /model, with routing off',
     '',
   ]);
@@ -84,12 +85,36 @@ for (const [value, call] of [
     assert.deepEqual(calls, [call]);
   });
 
+test('at 40 columns the current route wraps switch support and the phase without losing either', () => {
+  const shown = lines(
+    {
+      reason: 'jump',
+      estimate: { threshold: 0.82, upgradeMass: 0.88, taxUsd: 0.476 },
+      activity: 'code',
+      activityChoice: 'code',
+      activityProbabilities: { code: 0.84, debug: 0.08 },
+      taskPhase: 'report',
+    },
+    { columns: 40 },
+  );
+  const current = shown.slice(shown.indexOf('CURRENT ROUTE'), shown.indexOf('NEXT TURN'));
+  assert.deepEqual(
+    current.filter((row) => row.length > 40),
+    [],
+  );
+  assert.match(
+    current.join(' ').replace(/\s+/g, ' '),
+    /phase report · route activity code.*Jev 88% ≥ 82% · switch ≈ \$0.48/,
+  );
+});
+
 test('a narrow pane keeps the pin dropdown on one line, and a turn without a reason shows no why', () => {
-  assert.deepEqual(after(lines({}, { columns: 60 }), 'NEXT TURN', 6), [
+  assert.deepEqual(after(lines({}, { columns: 60 }), 'CURRENT ROUTE', 7), [
+    'CURRENT ROUTE',
+    '  ▂▄▆█  Opus 5.5 · xhigh · plan',
     'NEXT TURN',
-    '  ▂▄▆█  Opus 5.5 · xhigh',
-    '  pin next turn to a tier · now Opus 5.5 · xhigh',
-    '    none ▾',
+    '  Effort    [ − ][ + ]',
+    '  Pin tier  none ▾',
     '    other models: /model, with routing off',
     '',
   ]);
@@ -247,10 +272,10 @@ for (const [columns, heads] of [
   [60, []],
   [64, []],
   [71, []],
-  [72, ['NEXT TURN', 'PLAN', 'SESSION', 'CONTEXT']],
-  [80, ['NEXT TURN', 'PLAN', 'SESSION', 'CONTEXT']],
-  [88, ['NEXT TURN', 'PLAN', 'SESSION', 'CONTEXT']],
-  [null, ['NEXT TURN', 'PLAN', 'SESSION', 'CONTEXT']],
+  [72, ['CURRENT ROUTE', 'PLAN', 'SESSION', 'CONTEXT']],
+  [80, ['CURRENT ROUTE', 'PLAN', 'SESSION', 'CONTEXT']],
+  [88, ['CURRENT ROUTE', 'PLAN', 'SESSION', 'CONTEXT']],
+  [null, ['CURRENT ROUTE', 'PLAN', 'SESSION', 'CONTEXT']],
 ])
   test(`at ${columns ?? 'no'} columns the Now sections draw in ${heads.length ? 'single-line boxes' : 'no box'}`, () => {
     const tree = render({}, { columns, usage: PLAN });
@@ -363,8 +388,8 @@ test('a row too long for Release beside it puts the button on its own line', () 
 
 test('the why names the held model and the chain step when a fallback runs, else the reason', () => {
   const held = { reason: 'model-held', fallback: { from: 'opus', step: 1, of: 2 }, ...HELD };
-  assert.equal(after(lines(held), 'NEXT TURN', 3)[2], '  why   ↷ Opus 5.5 held · fallback 1 of 2');
-  assert.equal(after(lines({ ...held, fallback: null }), 'NEXT TURN', 3)[2], '  why   ! held out');
+  assert.equal(after(lines(held), 'CURRENT ROUTE', 3)[2], '  why   ↷ Opus 5.5 held · fallback 1 of 2');
+  assert.equal(after(lines({ ...held, fallback: null }), 'CURRENT ROUTE', 3)[2], '  why   ! held out');
 });
 
 test('a session amount wider than its column still fits the pane: the difference is dropped before the row overflows', () => {

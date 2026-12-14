@@ -102,7 +102,7 @@ test('five tabs take the digits 1 to 5, and a draft marks the tab whose settings
     '3 Policy ●',
   ]);
   // A tab saved by an older version falls back to Now.
-  assert.equal(unboxed(screen(pane({ tab: 'routing' })))[3], 'NEXT TURN');
+  assert.equal(unboxed(screen(pane({ tab: 'routing' })))[3], 'CURRENT ROUTE');
 });
 
 test('while routing is unavailable the header says why and offers no on/off or pins', () => {
@@ -134,16 +134,16 @@ test('help explains what the numbers are and that savings are not measured', () 
     'Plan bars are Claude Code’s 5-hour and 7-day readings.',
     'Tiers show as bars ▂▄▆█, low to high; a route never moves past 80% of its window.',
   ]);
-  assert.ok(lines.indexOf('ABOUT THESE NUMBERS') < lines.indexOf('NEXT TURN'), 'help sits above the tab');
+  assert.ok(lines.indexOf('ABOUT THESE NUMBERS') < lines.indexOf('CURRENT ROUTE'), 'help sits above the tab');
   assert.ok(!texts(pane({ help: false })).includes('ABOUT THESE NUMBERS'));
 });
 
-test('the Now tab says what runs next turn and why: the tier, the model, the support it weighed and the switch cost', () => {
+test('the Now tab says what ran and why: the tier, the model, the support it weighed and the switch cost', () => {
   const estimate = { threshold: 0.82, upgradeMass: 0.88, taxUsd: 0.476 };
   const routed = { tier: 'high', selectedModel: 'claude-opus-5-5', effort: 'xhigh', reason: 'jump', estimate };
   assert.deepEqual(unboxed(screen(pane(routed))).slice(3, 6), [
-    'NEXT TURN',
-    '  ▂▄▆█  Opus 5.5 · xhigh',
+    'CURRENT ROUTE',
+    '  ▂▄▆█  Opus 5.5 · xhigh · plan',
     '  why   ↑ clearly stronger   Jev 88% ≥ 82% · switch ≈ $0.48',
   ]);
   const down = { ...routed, reason: 'downgrade', estimate: { threshold: 0.9, downgradeMass: 0.93 } };
@@ -170,11 +170,11 @@ test('the Now tab names the activity with its share and marks an override with t
     [
       'on',
       sonnetLow,
-      '  ▂▄  Sonnet 5.5 · high   code 81%  ops 9%',
+      '  ▂▄  Sonnet 5.5 · high · plan   code 81%  ops 9%',
       '        code at low runs on Sonnet 5.5 · high · tier route Haiku 5.5 · high',
     ],
-    ['on', { ...haikuLow, activity: 'ops' }, '  ▂▄  Haiku 5.5 · high   code 81%  ops 9%', null],
-    ['off', haikuLow, '  ▂▄  Haiku 5.5 · high', null],
+    ['on', { ...haikuLow, activity: 'ops' }, '  ▂▄  Haiku 5.5 · high · plan   code 81%  ops 9%', null],
+    ['off', haikuLow, '  ▂▄  Haiku 5.5 · high · plan', null],
   ]) {
     const config = { ...DEFAULTS, activityRouting: mode };
     const lines = unboxed(screen(renderPanel(ELEMENTS, config, view({ ...props, ...reading }), null, quiet)));
@@ -190,7 +190,7 @@ test('the Now tab names the activity with its share and marks an override with t
     ),
   );
   assert.deepEqual(narrow.slice(4, 9), [
-    '  ▂▄  Sonnet 5.5 · high',
+    '  ▂▄  Sonnet 5.5 · high · plan',
     '        code 81%  ops 9%',
     '        code at low runs on Sonnet 5.5 ·',
     '        high · tier route Haiku 5.5 ·',

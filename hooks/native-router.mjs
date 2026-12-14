@@ -188,6 +188,7 @@ import {
   servesOneTurn,
   withHistoryCursor,
 } from '../lib/route.mjs';
+import { routeEvidence } from '../lib/route-evidence.mjs';
 import { LINE_MODES, lineId, lineModeOf, lineOf, routeOf, showsLine } from '../lib/route-line.mjs';
 import {
   compareModels,
@@ -224,6 +225,7 @@ import {
   healthOf,
   initialView,
   responseMetrics,
+  routeSnapshot,
   switchView,
 } from '../lib/view.mjs';
 
@@ -1550,6 +1552,8 @@ async function changeMode($, router, mode) {
     mode,
     pendingPin: null,
     pendingEffort: null,
+    routeSnapshot: null,
+    routeDetails: false,
     phase: view.phase === 'unavailable' ? 'unavailable' : mode === 'manual' ? 'manual' : 'ready',
     reason: mode === 'manual' ? 'routing off' : 'ready',
   });
@@ -1598,7 +1602,7 @@ async function setEffort($, router, value) {
   if (!bound) return 'Cannot change effort: already at the end of the supported effort range.';
   router.pinPresses += 1;
   await updateView($, router, { pendingPin: null, pendingEffort: bound });
-  return `Next turn: ${modelName(bound.id)} ${bound.effort}; cache ${bound.cache} (not a guarantee of a hit).`;
+  return bound;
 }
 
 // What each word of the SUBCOMMANDS table does: a switch, since the engine reads `$` only where it is passed to a
@@ -1627,8 +1631,15 @@ async function runSubcommand($, router, action, value) {
       return { text: holdsText(router.config, await readHolds($, router), Date.now()) };
     case 'release':
       return { text: await releaseCommand($, router, value) };
-    case 'effort':
-      return { text: await setEffort($, router, value) };
+    case 'effort': {
+      const result = await setEffort($, router, value);
+      return {
+        text:
+          typeof result === 'string'
+            ? result
+            : `Next turn: ${modelName(result.id)} ${result.effort}; cache ${result.cache} (not a guarantee of a hit).`,
+      };
+    }
     case 'pin':
       return { text: TIERS.includes(value) ? await setPin($, router, value) : `Choose ${TIERS.join(', ')}.` };
     case 'mode':
@@ -1951,6 +1962,8 @@ async function* passMain($, e, next, previous, version, nativeModel, reason, rou
   await updateView($, router, {
     nativeModel,
     selectedModel: e.model,
+    actualModel: null,
+    routeSnapshot: reason === 'no-route-native' ? router.view?.routeSnapshot : null,
     effort: e.effort ?? null,
     reason:
       reason === 'no-route-native' && loop.decision?.reason === 'history-incompatible'
@@ -2141,6 +2154,7 @@ function shadowProposal(
       maxUsd: target.estimate?.maxUsd,
       serve: shadowRoute(served.route),
       move: served.reason,
+      evidence: routeEvidence(candidates, target, live.facts),
       incumbentCap: candidates.find((candidate) => candidate.incumbent)?.capability,
       blocked,
       profile,
@@ -2231,6 +2245,8 @@ async function decideTurn($, router, e, signal, step) {
     );
     await updateView($, router, {
       phase: 'choosing',
+      routeSnapshot: null,
+      routeDetails: false,
       activeTurnId: e.turnId,
       nativeModel,
       credentials: { ...router.view?.credentials, [cfg.classifier]: credentials.missing },
@@ -2280,7 +2296,14 @@ async function decideTurn($, router, e, signal, step) {
       now,
     };
     traceInput.held = heldIds(cfg, loop.held, accountHolds, traceInput.now);
-    const selected = invalidateChangedRouteCheckpoint(selectEffortOrRoute(cfg, loop, traceInput, e.model));
+    let evidence;
+    const input = {
+      ...traceInput,
+      onEvidence: (value) => {
+        evidence = value;
+      },
+    };
+    const selected = invalidateChangedRouteCheckpoint(selectEffortOrRoute(cfg, loop, input, e.model));
     const alt = shadowForEffort(step, router, loop, selected, traceInput);
     selected.engineModel = e.model;
     selected.noAdvice = effortOverride ? loop.noAdvice : outage.streak;
@@ -2365,6 +2388,7 @@ async function decideTurn($, router, e, signal, step) {
       // The session's mode, not this turn's: a `/router mode` sent while the classifier answered names the next turn.
       routingMode: await routingModeOf($, router),
       selectedModel: selected.decision.model,
+      routeSnapshot: routeSnapshot(cfg.routingEngine, selected.decision, evidence, alt),
       actualModel: null,
       tier: selected.decision.tier,
       effort: selected.decision.effort,
@@ -2486,7 +2510,7 @@ async function moveOnObserved($, router, cfg, loop, e, context, nativeModel) {
 // never waits for it. The answer applies at the first step after it arrives, as a decision on the same task
 // (sameTaskOf), so the tier and the activity can move either way: up on the usual votes, down only past the dwell and a
 // checkpoint (completedSince). Pinned turns and a native fallback are left alone; a failed read or ask changes nothing.
-async function reviewMidTurn($, router, cfg, loop, e, { context, nativeModel, availableModels }) {
+async function reviewMidTurn($, router, cfg, loop, e, { context, nativeModel, availableModels }, assessment) {
   const review = router.reviews.get(e.turnId);
   if (review?.answer) {
     router.reviews.delete(e.turnId);
@@ -2540,6 +2564,7 @@ async function reviewMidTurn($, router, cfg, loop, e, { context, nativeModel, av
       mode: cfg.routingMode?.mode ?? DEFAULTS.mode,
       offSwitches: router.offSwitches,
     });
+    assessment.alt = alt;
     addDecision(
       router,
       e.turnId,
@@ -3631,6 +3656,12 @@ function paneActions($, router, view) {
       await updateView($, router, { notice: await setPin($, router, tier) });
     },
     unpin: () => updateView($, router, { pendingPin: null, notice: null }),
+    effort: async (value) => {
+      const result = await setEffort($, router, value);
+      // A queued change already has a live indicator. A static success notice would outlast it.
+      await updateView($, router, { notice: typeof result === 'string' ? result : null });
+    },
+    routeDetails: () => updateView($, router, { routeDetails: !(router.view ?? view).routeDetails }),
     ...keyActions($, router, view),
     copyPath: async (press) => {
       await $.ui.copy({ text: router.config.nativePath, surface: press?.surface });
@@ -4242,9 +4273,10 @@ async function rememberStepMode($, router, e, saved, sessionId, mode) {
 
 async function continueMain($, router, cfg, prior, e, context, nativeModel, availableModels) {
   let loop = prior;
+  const assessment = { alt: null, evidence: null };
   // A review answer applies first, so tool calls made after its snapshot can still move the route up.
   if (!loop.decision.effortOverride) {
-    loop = await reviewMidTurn($, router, cfg, loop, e, { context, nativeModel, availableModels });
+    loop = await reviewMidTurn($, router, cfg, loop, e, { context, nativeModel, availableModels }, assessment);
     loop = await moveOnObserved($, router, cfg, loop, e, context, nativeModel);
   }
   const stepHolds = await routingHoldsOf($, cfg, router);
@@ -4292,10 +4324,18 @@ async function continueMain($, router, cfg, prior, e, context, nativeModel, avai
   } else
     loop =
       cfg.routingEngine === 'auto'
-        ? await continueAuto($, router, cfg, loop, e, context, traceInput)
+        ? await continueAuto($, router, cfg, loop, e, context, {
+            ...traceInput,
+            onEvidence: (value) => {
+              assessment.evidence = value;
+            },
+          })
         : continueRoute(cfg, loop, traceInput);
   await traceContinuation($, router, cfg, loop, e, traceInput, effortMessages);
-  await updateView($, router, continuationView(cfg, loop.decision, context));
+  await updateView($, router, {
+    ...continuationView(cfg, loop.decision, context),
+    routeSnapshot: routeSnapshot(cfg.routingEngine, loop.decision, assessment.evidence, assessment.alt),
+  });
   return loop;
 }
 
@@ -4439,6 +4479,8 @@ async function initializeSession($, router) {
         : {}),
       ...(await startView($, router, model)),
       phase: gateway || !supported ? 'unavailable' : 'ready',
+      routeSnapshot: null,
+      routeDetails: false,
       error: startError(supported, gateway),
       ...(sameClassifier ? {} : CLEARED_READINGS),
       credentials: await credentialsOf($, router.options, router.config),
@@ -5100,6 +5142,7 @@ export function register(on, options) {
         router.reviews.clear();
         router.decisions.clear();
       }
+      if (router.view?.routeSnapshot) await updateView($, router, { routeSnapshot: null, routeDetails: false });
     }
     return result;
   });

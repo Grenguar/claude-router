@@ -12,8 +12,6 @@ Box flexDirection="column" key="router-band"
       " "
     Text weight="semibold"
       "GLM 5.4"
-    Text
-      " · max"
     Text color="warning"
       " fallback"
     Text
@@ -21,7 +19,11 @@ Box flexDirection="column" key="router-band"
     Text dimColor=true
       "↷ Claude plan 5h limit · back 19:00"
     Text
-      "              "
+      "   "
+    Text backgroundColor="#2a3040" color="subtle"
+      " balanced "
+    Text
+      "   "
     Text dimColor=true
       "ctx "
     Text color="success"
@@ -32,8 +34,8 @@ Box flexDirection="column" key="router-band"
       " 12%"
     Text
       "  "
-    Button key="details" label="Router" plain=true
-    Box display="none" hover={"display":"flex"} left=30 position="absolute" top=0
+    Button key="details" label="Router"
+    Box display="none" hover={"display":"flex"} left=24 position="absolute" top=0
       Text dimColor=true
         "pin "
       Button key="band-pin-micro" label="▂"
@@ -53,4 +55,4 @@ Box flexDirection="column" key="router-band"
         "  "
       Button key="band-detail" label="2 rows"
       Text
-        "   "
+        "     "
