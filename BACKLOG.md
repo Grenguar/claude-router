@@ -43,10 +43,9 @@ Ideas and minor issues that can wait for the next release. Add an item when you 
 
 ## Live checks
 
-- **Engine floor (`MIN_CLAUDE_CODE`).** On managed machines first confirm that the builtin security plugin passes `classic.StopFailure` to Router; see [failover evidence](docs/evaluation.md#compatibility-checks). Verify a real overload holds the failed model and the next turn uses another. Check that the model picker turns routing off and that a late desktop attachment sees the notice once.
-- **Terminal and desktop.** Below 72 columns, pin a tier on Now, then pick **No pin**. Verify Auto labels a tier rather than promising an exact model. On desktop, check narrow tabs, the wrapping **?** and `/router` typeahead. On both surfaces, check agent Open/Back and denial toasts, and the `+N` overflow with four recorded agents at normal width or two in a narrow pane.
+- **Engine floor (`MIN_CLAUDE_CODE`).** On managed machines first confirm that the builtin security plugin passes `classic.StopFailure` to Router; see [failover evidence](docs/evaluation.md#compatibility-checks). Verify a real overload holds the failed model and the next turn uses another. Check that the model picker turns routing off and that a late desktop attachment sees the notice once. The 1.40 live QA ran on 2.1.346: a local npm policy blocks the floor package's `postinstall`, so install it with scripts allowed first.
+- **Terminal and desktop.** Below 72 columns, click the effort buttons on Now, pin a tier, then pick **No pin**; the 1.40 QA saw them in bounds but could not click them. On desktop, check narrow tabs, the wrapping **?** and `/router` typeahead. On both surfaces, check agent Open/Back and denial toasts, and the `+N` overflow with four recorded agents at normal width or two in a narrow pane.
 - **Desktop screenshots.** The README and guide use rendered examples. Capture the band, Now, Routes, Policy, Classifier, Usage and the key card in both themes.
-- **Agent model IDs.** With `claude --debug-file`, check whether a routed spawn still logs a model-schema `ZodError`. Confirm the agent's transcript `api-request` carries the full configured ID. A family alias can resolve to the parent's model.
 
 ## Terminal and desktop
 
