@@ -131,8 +131,12 @@ Compaction preserves an existing trace with an explicit reset; `/clear` permits 
 Run `/router trace export` to merge retained traces into `router-traces.json` beside the selected profile's
 router config. The command also works after switching back to `table`; ordinary table turns do no trace I/O.
 Exports overwrite their previous JSON after merging; near 3 MiB, a new dated `router-traces-*.json` file receives
-the retained snapshot instead. Keep all export files for offline replay. Merging compatible prefixes keeps the longest sequence, even if the shorter one is newer.
-The latest timestamp and known taint survive either order. **Delete history** clears stored traces in any mode, this session's at once and other sessions' in the background, and an export leaves out any trace from before it, but exported files remain user-owned:
+the retained snapshot instead. Keep all export files for offline replay. For the same recording start, a merge
+keeps the longest compatible prefix, even if the shorter one is newer, and preserves known taint and conflicts.
+If recording had to start over after a resume, merging with a usable earlier recording keeps it as a capped
+prefix and counts the later recording's turns and events as omitted. A later `reset` prevents this recovery.
+**Delete history** clears stored traces in any mode, this session's at once and other sessions' in the background.
+Exported files remain user-owned:
 the host filesystem API has no unlink operation.
 
 There is no live exposure, routing-quality result or savings claim from this recorder yet.
@@ -151,9 +155,10 @@ node --test test/replay.test.mjs
 Omit the dated-file argument when there are no rollover files. The second command uses only synthetic data.
 The implementation follows [design §5.1 and §6 step 5](plans/2026-11-16-auto-routing-design.md#51-replay-traces-and-offline-replay).
 
-1. Merge sessions with the recorder's `mergeTraceExport`: preserve lost-write taint, overlap conflicts and capped
-   counts. Keep usable capped contiguous prefixes; report their omitted turns/events separately. The reasons that
-   exclude a session are [listed above](#what-ends-a-recording-and-what-makes-a-session-unusable).
+1. Merge sessions using the [recorder’s merge rules](#what-ends-a-recording-and-what-makes-a-session-unusable).
+   Keep usable capped prefixes and report omitted turns and events separately, including any already capped in
+   a later recording. If recording restarted more than once, the omitted counts are a lower bound: merging takes
+   the maximum, not the sum, so repeated exports do not double-count omissions.
 2. Replay the table chain from **only** its initial header, applying config, controls, history preparation/resets,
    choose/observed/continue operations and responses. Compare every recorded decision and request model/effort.
    An unexplained mismatch on any otherwise usable prefix returns `status: "blocked"`, exits 1 and prints **no**
