@@ -67,4 +67,6 @@ test('a quiet turn while the watch is open adds no store calls with activity rou
     'get savings:reset:v1',
     'set decisions:v1:s1',
   ]);
+  await h.event('classic.PostModelSwitch', { source: 'picker' });
+  assert.equal(preferences.get('activity:metrics:v1:s1').afterDown.overridden, 1);
 });

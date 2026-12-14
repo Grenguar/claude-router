@@ -684,7 +684,7 @@ for (const [name, turn, event] of [
 for (const [name, turn, after] of [
   ['a quiet turn on the route', watched, watched],
   ['a same-tier pin', { pinned: true, route: 'sonnet@high', tier: 'low' }, watched],
-  ['routing off', { ...watched, manual: true, interrupted: true }, null],
+  ['routing off', { ...watched, off: true, interrupted: true }, null],
   ['a turn on another route', { route: 'sonnet@high', tier: 'medium', interrupted: true }, null],
 ]) {
   test(`${name} adds no outcome`, () => {
@@ -696,6 +696,7 @@ for (const [name, turn] of [
   ['a refused lateral move', { ...cheaper, reason: 'activity-down', lateral: 'refused' }],
   ['a stand-in', { ...cheaper, fallback: true }],
   ['a native fallback', { ...cheaper, reason: 'native-fallback' }],
+  ['an observed move up on the cheaper move turn', { ...cheaper, lastRoute: 'sonnet@high' }],
 ]) {
   test(`${name} starts no watch`, () => {
     assert.deepEqual(advanceDown(null, turn), { after: null, event: null, moved: false });

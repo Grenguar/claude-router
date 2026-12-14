@@ -3150,13 +3150,14 @@ async function recordFinishedTurn($, router, turn, interrupted) {
   if ((await $.session.id()) !== turn.sessionId || router.statsResets !== resets) return;
   const held = router.afterDown;
   const off = turn.offSwitches !== router.offSwitches;
-  const before = !off && held?.sessionId === turn.sessionId ? held.watch : null;
+  const before = held?.sessionId === turn.sessionId ? held.watch : null;
   const down = advanceDown(before, {
     ...turn,
     fallback: turn.fallback || !turn.sent,
-    interrupted: !off && interrupted,
+    interrupted,
+    off,
   });
-  router.afterDown = !off && down.after ? { sessionId: turn.sessionId, watch: down.after } : null;
+  router.afterDown = down.after ? { sessionId: turn.sessionId, watch: down.after } : null;
   turn.after = down.event;
   const stats = turn.mode === 'off' ? null : await recordActivity($, router, turn);
   if (router.statsResets !== resets) return;

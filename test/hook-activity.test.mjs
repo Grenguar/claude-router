@@ -47,6 +47,30 @@ test('an interrupted Table downgrade counts the move and prints interrupted in t
   assert.match(text, /end +tools .* {2}interrupted$/m);
 });
 
+test('a model switch during the cheaper move turn drops the sample', async () => {
+  const h = harness(JEV_KEY);
+  const model = 'claude-opus-5-5';
+  const turnId = 'move';
+  h.model(model);
+  answering(h, jevResponse('low', LOW));
+  await h.event('session.start', { cwd: '/fixture' });
+  await h.event('turn.start', { turnId, text: 'Next.' });
+  h.messages(async () => [user('Next.')]);
+  await drain(h.step({ ...step, turnId, model }));
+  assert.equal(h.loop().decision.reason, 'downgrade');
+  h.model('claude-sonnet-5-5');
+  await h.event('classic.PostModelSwitch', { source: 'picker' });
+  h.messages(async () => [user('Next.'), assistant('done')]);
+  await h.event('turn.complete', { turnId });
+  assert.deepEqual(h.preferences.get('activity:metrics:v1:s1').afterDown, {
+    moves: 0,
+    escalated: 0,
+    overridden: 0,
+    interrupted: 0,
+  });
+  assert.equal(h.preferences.get('decisions:v1:s1').rows.at(-1).after, undefined);
+});
+
 test('a model switch during a watch counts once without adding a decision row', async () => {
   const h = harness(JEV_KEY);
   h.files.set(CONFIG, JSON.stringify({ activityRouting: 'off' }));
@@ -469,7 +493,7 @@ test('with activity routing on, an ops turn moves from Sonnet to Haiku inside it
   assert.deepEqual(savedStats(reloaded.preferences).confusion, { code: { code: 1 }, ops: { ops: 3 } });
 });
 
-test('a turn with activity routing off ends the watch after a cheaper activity move', async () => {
+test('a turn on another route after activity routing goes off ends the watch', async () => {
   const h = harness(JEV_KEY);
   h.files.set(
     CONFIG,
