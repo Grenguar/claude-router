@@ -835,12 +835,12 @@ async function exportTraces($, router) {
     let path = `${root}/router-traces.json`;
     if ((await $.fs.exists(path)) && (await $.fs.stat(path)).isLink) throw new Error('linked export');
     const previous = (await $.fs.exists(path)) ? JSON.parse(await $.fs.read(path)) : null;
-    let merged = storedTraceExport(mergeTraceExport(previous, entries));
+    let merged = storedTraceExport(mergeTraceExport(previous, entries, resetAt));
     if (traceBytes(merged) > TRACE_EXPORT_BYTES) {
       path = `${root}/router-traces-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
       if ((await $.fs.exists(path)) && (await $.fs.stat(path)).isLink) throw new Error('linked export');
       const prior = (await $.fs.exists(path)) ? JSON.parse(await $.fs.read(path)) : null;
-      merged = storedTraceExport(mergeTraceExport(prior, entries));
+      merged = storedTraceExport(mergeTraceExport(prior, entries, resetAt));
     }
     if (traceBytes(merged) > TRACE_EXPORT_BYTES) return 'Trace export exceeds the file budget; no file changed.';
     await $.fs.write(path, JSON.stringify(merged));
