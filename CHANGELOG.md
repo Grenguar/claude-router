@@ -4,6 +4,7 @@
 
 - Replay keeps a resumed session's turns from before the resume when its trace had to start over; the later turns count as omitted instead of excluding the session.
 - Router masks secret-shaped text, such as private keys, API tokens, `Authorization` headers and `*_KEY=` lines, before it sends text to the classifier. Set `context.redactSecrets` to `false` to turn this off.
+- The Classifier tab's **Cheaper → back up** bar now counts cheaper routes Router chose at turn start, also with activity routing off, and the times you raised the route afterwards (a higher pin, `/router effort up`, an up keyword, or a model switch). It also shows interrupted turns. `/router decisions` marks the turn where it happened. These counts start over in 1.40.
 
 ## 1.39.0 (2026-12-14)
 

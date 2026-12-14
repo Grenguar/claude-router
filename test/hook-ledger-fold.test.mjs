@@ -327,8 +327,13 @@ test('Delete history says so when the shared record from before 1.10.3 could not
 test('a fold leaves an undated record whose session wrote usage after the read that planned the fold', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOW });
   const METRICS = 'activity:metrics:v1:';
-  const metrics = { version: 1, since: 5, latency: {}, downMoves: { moves: 1, escalations: 0 } };
-  const written = { ...metrics, downMoves: { moves: 2, escalations: 0 } };
+  const metrics = {
+    version: 1,
+    since: 5,
+    latency: {},
+    afterDown: { moves: 1, escalated: 0, overridden: 0, interrupted: 0 },
+  };
+  const written = { ...metrics, afterDown: { moves: 2, escalated: 0, overridden: 0, interrupted: 0 } };
   let resumed = false;
   const preferences = new (class extends Map {
     get(key) {
@@ -506,7 +511,12 @@ test('a fold goes a few records at a time, with a pause between, so other store 
 test('a session start leaves the metrics of a session at work, and folds an idle one’s', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOW });
   const METRICS = 'activity:metrics:v1:';
-  const metrics = { version: 1, since: 5, latency: {}, downMoves: { moves: 1, escalations: 0 } };
+  const metrics = {
+    version: 1,
+    since: 5,
+    latency: {},
+    afterDown: { moves: 1, escalated: 0, overridden: 0, interrupted: 0 },
+  };
   const preferences = new Map([
     ...others(FOLD_MIN),
     [`${USAGE}busy`, settled('2026-11-25')],

@@ -334,7 +334,7 @@ test('the stats store holds only version, since, confusion, runs and lateral, wh
       lateral: 'taken',
       classifier: 'jev',
       adviceMs: 240,
-      downMove: 'moved',
+      moved: true,
     },
     500,
   );
@@ -376,12 +376,14 @@ test('mergeStores adds up every record since the last reset, the shared one from
 
 test('readMetrics keeps each part it can read and drops only a bad one', () => {
   const latency = { jev: [0, 0, 0, 0, 5, 1, ...Array(16).fill(0)] };
-  const downMoves = { moves: 3, escalations: 1 };
+  const afterDown = { moves: 3, escalated: 1, overridden: 1, interrupted: 1 };
   const unpriced = { usage: 0, model: 0, ttl: 0, error: 0, comparison: 0 };
-  const valid = { version: 1, since: 5, latency, downMoves, unpriced };
-  const none = { moves: 0, escalations: 0 };
+  const valid = { version: 1, since: 5, latency, afterDown, unpriced };
+  const none = emptyMetrics().afterDown;
+  const { afterDown: _, ...legacy } = valid;
+  assert.deepEqual(readMetrics({ ...legacy, downMoves: { moves: 3, escalations: 1 } }), { ...valid, afterDown: none });
   assert.deepEqual(readMetrics(valid), valid);
-  const { unpriced: _, ...before116 } = valid;
+  const { unpriced: _unpriced, ...before116 } = valid;
   assert.deepEqual(readMetrics(before116), valid, 'a record from before 1.16 reads with no unpriced replies');
   assert.deepEqual(readMetrics(structuredClone(emptyMetrics())), emptyMetrics());
   for (const [name, value, expected] of [
@@ -399,11 +401,11 @@ test('readMetrics keeps each part it can read and drops only a bad one', () => {
       { ...valid, latency: Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`c${i}`, Array(22).fill(0)])) },
       { ...valid, latency: {} },
     ],
-    ['downMoves missing a key', { ...valid, downMoves: { moves: 3 } }, { ...valid, downMoves: none }],
+    ['afterDown missing a key', { ...valid, afterDown: { moves: 3 } }, { ...valid, afterDown: none }],
     [
-      'downMoves with a string count',
-      { ...valid, downMoves: { moves: '3', escalations: 1 } },
-      { ...valid, downMoves: none },
+      'afterDown with a string count',
+      { ...valid, afterDown: { ...afterDown, moves: '3' } },
+      { ...valid, afterDown: none },
     ],
     [
       'legacy unpriced counts kept with no missing comparisons',
@@ -432,11 +434,11 @@ test('unpriced replies add up per cause in a session and across sessions', () =>
 
 test('the sessions’ metrics add up since the last reset, within the classifier bound', () => {
   const bucket = (i) => Array.from({ length: 22 }, (_, j) => (j === i ? 1 : 0));
-  const record = (since, latency, moves, escalations) => ({
+  const record = (since, latency, moves, escalated, overridden = 0, interrupted = 0) => ({
     version: 1,
     since,
     latency,
-    downMoves: { moves, escalations },
+    afterDown: { moves, escalated, overridden, interrupted },
     unpriced: { usage: 0, model: 0, ttl: 0, error: 0, comparison: 0 },
   });
   const many = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`c${i}`, bucket(0)]));
@@ -444,9 +446,9 @@ test('the sessions’ metrics add up since the last reset, within the classifier
     ['none', [], null, emptyMetrics()],
     [
       'two sessions',
-      [record(20, { jev: bucket(0) }, 2, 1), record(10, { jev: bucket(3), clef: bucket(1) }, 1, 0)],
+      [record(20, { jev: bucket(0) }, 2, 1, 0, 1), record(10, { jev: bucket(3), clef: bucket(1) }, 1, 0, 1)],
       null,
-      record(10, { jev: [1, 0, 0, 1, ...Array(18).fill(0)], clef: bucket(1) }, 3, 1),
+      record(10, { jev: [1, 0, 0, 1, ...Array(18).fill(0)], clef: bucket(1) }, 3, 1, 1, 1),
     ],
     [
       'one from before the reset',
@@ -470,10 +472,10 @@ test('the sessions’ metrics add up since the last reset, within the classifier
 
 test('a turn that adds no reading leaves the record as it was; the first reading sets since', () => {
   const empty = emptyMetrics();
-  assert.equal(recordMetrics(empty, { classifier: null, adviceMs: null, downMove: null, now: 7 }), empty);
-  const first = recordMetrics(empty, { classifier: 'jev', adviceMs: 120, downMove: null, now: 7 });
+  assert.equal(recordMetrics(empty, { classifier: null, adviceMs: null, now: 7 }), empty);
+  const first = recordMetrics(empty, { classifier: 'jev', adviceMs: 120, now: 7 });
   assert.equal(first.since, 7);
-  assert.equal(recordMetrics(first, { classifier: null, adviceMs: null, downMove: 'moved', now: 9 }).since, 7);
+  assert.equal(recordMetrics(first, { classifier: null, adviceMs: null, moved: true, now: 9 }).since, 7);
   assert.equal(metricsAfterReset(first, 8).since, null);
   assert.equal(metricsAfterReset(first, 7), first);
 });
@@ -626,7 +628,7 @@ test('storeSummary counts labelled turns, agreement over activity rows, and the 
 
 test('the metrics keep a bounded latency histogram per classifier and its p95 is a bucket bound', () => {
   let metrics = emptyMetrics();
-  const turn = (classifier, adviceMs) => ({ classifier, adviceMs, downMove: null });
+  const turn = (classifier, adviceMs) => ({ classifier, adviceMs });
   for (const ms of [...Array(18).fill(240), 299, 301, 7000]) metrics = recordMetrics(metrics, turn('jev', ms));
   for (const ms of [null, -1, Number.NaN]) metrics = recordMetrics(metrics, turn('jev', ms));
   metrics = recordMetrics(metrics, turn(null, 100));
@@ -640,63 +642,70 @@ test('the metrics keep a bounded latency histogram per classifier and its p95 is
   assert.deepEqual(readMetrics(metrics), metrics);
 });
 
-test('escalations after a cheaper activity move: a move starts the watch, one escalation or another route ends it', () => {
-  const HAIKU = 'claude-haiku-5-5@high';
-  const SONNET = 'claude-sonnet-5-5@high';
-  const OPUS = 'claude-opus-5-5@xhigh';
-  const on = (reason, route, extra = {}) => ({
-    mode: 'on',
-    reason,
-    lateral: null,
-    escalated: false,
-    pinned: false,
-    route,
-    ...extra,
-  });
-  const down = on('activity-down', HAIKU, { lateral: 'taken' });
-  const escalation = on('escalation', OPUS, { escalated: true });
-  for (const [name, turns, events] of [
-    ['an escalation right after', [down, escalation], ['moved', 'escalated']],
-    ['an escalation after quiet turns', [down, on('same-tier', HAIKU), escalation], ['moved', null, 'escalated']],
-    ['one escalation counts once', [down, escalation, escalation], ['moved', 'escalated', null]],
-    ['another route ends the watch', [down, on('upgrade', SONNET), escalation], ['moved', null, null]],
-    [
-      'a pin and the return to the cheaper route keep the watch',
-      [down, on('pinned', OPUS, { pinned: true }), on('same-tier', HAIKU), escalation],
-      ['moved', null, null, 'escalated'],
-    ],
-    [
-      'a return from a pin to another route ends it',
-      [down, on('pinned', OPUS, { pinned: true }), on('upgrade', SONNET), escalation],
-      ['moved', null, null, null],
-    ],
-    ['an escalation the cash gate held', [down, on('cash-gate', HAIKU, { escalated: true })], ['moved', 'escalated']],
-    [
-      'an escalation context-fit replaced',
-      [down, on('context-fit', OPUS, { escalated: true })],
-      ['moved', 'escalated'],
-    ],
-    [
-      'a refused cheaper move starts nothing',
-      [on('activity-pending', SONNET, { lateral: 'refused' }), escalation],
-      [null, null],
-    ],
-    [
-      'an off turn ends the watch',
-      [down, { ...down, mode: 'off', reason: 'same-tier' }, escalation],
-      ['moved', null, null],
-    ],
-  ]) {
-    let after = null;
-    const seen = turns.map((turn) => {
-      const step = advanceDown(after, turn);
-      after = step.after;
-      return step.event;
+const watched = { route: 'haiku@high', tier: 'low' };
+const cheaper = { ...watched, reason: 'downgrade' };
+
+for (const [reason, lateral] of [
+  ['downgrade', null],
+  ['cheaper', null],
+  ['activity-down', 'taken'],
+]) {
+  test(`${reason} starts a watch on the chosen tier and route`, () => {
+    assert.deepEqual(advanceDown(null, { ...cheaper, reason, lateral }), {
+      after: watched,
+      event: 'moved',
+      moved: true,
     });
-    assert.deepEqual(seen, events, name);
-  }
-  let metrics = emptyMetrics();
-  for (const downMove of ['moved', 'escalated', 'moved', null, 'bogus'])
-    metrics = recordMetrics(metrics, { classifier: null, adviceMs: null, downMove });
-  assert.deepEqual(metrics.downMoves, { moves: 2, escalations: 1 });
+  });
+}
+
+for (const [name, turn, event] of [
+  ['a failure escalation held by the credits cap', { reason: 'cash-gate', escalated: true }, 'escalated'],
+  ['a failure escalation to another route', { route: 'opus@high', escalated: true }, 'escalated'],
+  ['a higher pin', { pinned: true, tier: 'high' }, 'overridden'],
+  ['an effort increase', { reason: 'effort-up' }, 'overridden'],
+  ['an up keyword', { keyword: 'morethink' }, 'overridden'],
+  ['a manual model switch', { modelSwitch: true }, 'overridden'],
+  ['an interrupted turn', { interrupted: true }, 'interrupted'],
+  ['an interruption and an escalation', { interrupted: true, escalated: true }, 'escalated'],
+  [
+    'an interruption, escalation and up keyword',
+    { interrupted: true, escalated: true, keyword: 'maxthink' },
+    'overridden',
+  ],
+]) {
+  test(`${name} is counted once and ends the watch`, () => {
+    const result = advanceDown(watched, { ...watched, ...turn });
+    assert.deepEqual(result, { after: null, event, moved: false });
+    assert.equal(advanceDown(result.after, { ...watched, ...turn }).event, null);
+  });
+}
+
+for (const [name, turn, after] of [
+  ['a quiet turn on the route', watched, watched],
+  ['a same-tier pin', { pinned: true, route: 'sonnet@high', tier: 'low' }, watched],
+  ['routing off', { ...watched, off: true, interrupted: true }, null],
+  ['a turn on another route', { route: 'sonnet@high', tier: 'medium', interrupted: true }, null],
+]) {
+  test(`${name} adds no outcome`, () => {
+    assert.deepEqual(advanceDown(watched, turn), { after, event: null, moved: false });
+  });
+}
+
+for (const [name, turn] of [
+  ['a refused lateral move', { ...cheaper, reason: 'activity-down', lateral: 'refused' }],
+  ['a stand-in', { ...cheaper, fallback: true }],
+  ['a native fallback', { ...cheaper, reason: 'native-fallback' }],
+  ['an observed move up on the cheaper move turn', { ...cheaper, lastRoute: 'sonnet@high' }],
+]) {
+  test(`${name} starts no watch`, () => {
+    assert.deepEqual(advanceDown(null, turn), { after: null, event: null, moved: false });
+  });
+}
+
+test('a move interrupted on its first turn adds both the move and the interruption', () => {
+  const { after, event, moved } = advanceDown(null, { ...cheaper, interrupted: true });
+  assert.deepEqual({ after, event, moved }, { after: null, event: 'interrupted', moved: true });
+  const metrics = recordMetrics(emptyMetrics(), { moved, event });
+  assert.deepEqual(metrics.afterDown, { moves: 1, escalated: 0, overridden: 0, interrupted: 1 });
 });

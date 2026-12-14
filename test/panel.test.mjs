@@ -582,7 +582,7 @@ const STORE = {
 const METRICS = {
   version: 1,
   latency: { jev: [0, 0, 0, 3, 15, 1, 1, ...Array(15).fill(0)], openai: [9, ...Array(21).fill(0)] },
-  downMoves: { moves: 12, escalations: 1 },
+  afterDown: { moves: 12, escalated: 1, overridden: 0, interrupted: 0 },
 };
 const ACROSS_HEAD = 'ACROSS SESSIONS · 22 turns since the last reset';
 const BACK_UP_LINE = 'Cheaper → back up  █░░░░░░░░░   8%  1 of 12 cheaper moves';
@@ -672,7 +672,7 @@ for (const [name, activityStore, expected] of [
   ['a store saved with the retired shadow readout', { ...STORE, shadow: { differs: 6, turns: 18 } }, ACROSS_LINES],
 ])
   test(`the Classifier tab across sessions with ${name}`, () => {
-    const lines = classifierLines({ activityStore, activityMetrics: METRICS });
+    const lines = classifierLines({ activityStore, activityMetrics: expected.length ? METRICS : null });
     assert.deepEqual(acrossLines(lines, expected.length || 1), expected);
   });
 
@@ -717,15 +717,24 @@ for (const [escalations, moves, tone, shown, doubt] of [
   [1, 1, 'muted', '100%', true],
 ])
   test(`${escalations} escalations in ${moves} cheaper moves are judged ${tone}`, () => {
-    const activityMetrics = { ...METRICS, downMoves: { moves, escalations } };
+    const activityMetrics = { ...METRICS, afterDown: { moves, escalated: escalations, overridden: 0, interrupted: 0 } };
     const { color, line } = verdict('Cheaper → back up', { activityStore: STORE, activityMetrics });
     assert.equal(color, toneColor(tone, 'terminal'));
     assert.ok(line.includes(`${shown}  ${escalations} of ${moves} cheaper move`), line);
     assert.equal(line.endsWith(' · too few to judge'), doubt, line);
   });
 
+test('cheaper moves alone show Across sessions without the labelled-turn hint', () => {
+  const activityMetrics = { ...METRICS, afterDown: { moves: 40, escalated: 1, overridden: 2, interrupted: 1 } };
+  const lines = classifierLines({ activityStore: null, activityMetrics });
+  assert.deepEqual(acrossLines(lines, 2), [
+    'ACROSS SESSIONS',
+    'Cheaper → back up  █░░░░░░░░░   8%  3 of 40 cheaper moves · 2 by you · 1 interrupted',
+  ]);
+});
+
 test('a share of nothing draws an empty bar, and no cheaper move draws no back-up row', () => {
-  const none = { ...METRICS, downMoves: { moves: 12, escalations: 0 } };
+  const none = { ...METRICS, afterDown: { moves: 12, escalated: 0, overridden: 0, interrupted: 0 } };
   const lines = classifierLines({ activityStore: STORE, activityMetrics: none });
   assert.ok(lines.includes('Cheaper → back up  ░░░░░░░░░░   0%  0 of 12 cheaper moves'), lines.join('\n'));
   const unmoved = classifierLines({ activityStore: STORE, activityMetrics: null });
