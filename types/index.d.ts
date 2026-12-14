@@ -55,13 +55,15 @@ declare module 'claude-code' {
     runs: Partial<Record<RouterActivity, [number, number, number, number, number]>>;
     lateral: { taken: number; refused: number };
   }
-  // Cross-session readings under store key 'activity:metrics:v1'. Classifier wait per turn by classifier id, in
-  // LATENCY_BOUNDS buckets plus one above; at most 8 ids. Cheaper activity moves taken in 'on' and the escalations that
-  // followed one.
+  // Readings from 'activity:metrics:v1:<session id>' or their sum. `since` is the first reading after a reset
+  // (milliseconds). Classifier wait uses LATENCY_BOUNDS buckets plus one above, for at most 8 classifier ids.
+  // `afterDown` counts outcomes after cheaper moves Router chose at turn start, even with activity routing off.
   interface RouterActivityMetrics {
     version: 1;
+    since: number | null;
     latency: Record<string, number[]>;
-    downMoves: { moves: number; escalations: number };
+    afterDown: { moves: number; escalated: number; overridden: number; interrupted: number };
+    unpriced: Record<'usage' | 'model' | 'ttl' | 'error' | 'comparison', number>;
   }
   interface RouterComparison {
     candidate: RouterTier;
