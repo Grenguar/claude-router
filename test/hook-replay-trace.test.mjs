@@ -1065,6 +1065,43 @@ test('a trace export after Delete history leaves out the traces it deleted, befo
   assert.match((await h.event('command.run', { command: 'router', args: 'trace export' })).text, /Exported 0 /);
 });
 
+test('a new trace after Delete history cannot recover a pre-reset export as a usable prefix', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 10, 25, 12) });
+  const h = setup();
+  const path = '/fixture/team/router-traces.json';
+  const exportTrace = async () => {
+    assert.match((await h.event('command.run', { command: 'router', args: 'trace export' })).text, /Exported 1 /);
+    return JSON.parse(h.files.get(path));
+  };
+  await begin(h);
+  await turn(h);
+  const before = await exportTrace();
+  assert.equal(evaluateReplay([before]).coverage.exportCohort.usableSessions, 1);
+
+  t.mock.timers.tick(1000);
+  await press(h, 'tab-usage');
+  await press(h, 'delete-history');
+  await press(h, 'delete-confirm');
+  assert.equal(record(h), undefined);
+  t.mock.timers.tick(1000);
+  await turn(h, 't2', [user('one'), assistant('reply'), user('two')]);
+  const after = await exportTrace();
+  assert.equal(evaluateReplay([after]).coverage.exportCohort.usableSessions, 0);
+
+  // A separate output file after the reset must carry the same boundary into offline replay.
+  h.files.delete(path);
+  const separate = await exportTrace();
+  const resetOnly = { ...separate, sessions: {} };
+  const restartOnly = { version: 1, sessions: separate.sessions };
+  for (const exports of [
+    [before, separate],
+    [separate, before],
+    [before, restartOnly, resetOnly],
+    [resetOnly, restartOnly, before],
+  ])
+    assert.equal(evaluateReplay(exports).coverage.exportCohort.usableSessions, 0);
+});
+
 test('turns whose queued trace flushes run after a reset in another session keep none of their earlier events', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 10, 25, 12).getTime() });
   const h = setup();

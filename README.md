@@ -99,7 +99,7 @@ Savings and answer quality are not measured; costs shown are list-price estimate
 | Valar Joey, Valar Elephant                           | Valar API key with Decisions access | api.valarhq.ai        |
 | Ollama                                                | None by default                     | This machine by default |
 
-Only the active classifier receives text. See [what Router sends and when](docs/architecture.md#request-flow). The table lists default destinations; a trusted profile can override them.
+Only the active classifier receives text. See [what Router sends and when](docs/architecture.md#request-flow). The table lists default destinations; a trusted profile can override them. Router masks [recognized secret patterns](docs/configuration.md#classifier-secret-redaction) by default, but can miss secrets, including fragments of clipped tokens.
 
 ## Go further
 

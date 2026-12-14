@@ -418,6 +418,77 @@ test('a newer short export cannot erase a longer compatible prefix in either ord
   assert.deepEqual(merge(merged, shorter), merged);
 });
 
+test('export keeps a clean capped prefix and merges omission counts without double counting', () => {
+  const first = appendTrace(initial(), [event()], NOW + 1);
+  first.capped = { at: NOW + 2, turns: 3, events: 0 };
+  const resumedAt = NOW + 10;
+  const resumed = appendTrace(
+    newTrace(resumedAt, { configured, config, loop }, ['resume', 'mid-session']),
+    [
+      { type: 'request', at: resumedAt, turn: 1, index: 0 },
+      { type: 'response', at: resumedAt, turn: 1, index: 0 },
+    ],
+    resumedAt,
+    { lostWrites: 1 },
+  );
+  const later = appendTrace(resumed, [], resumedAt + 1, { excludedEvents: 8 });
+  const merge = (a, b) =>
+    mergeTraceExport(mergeTraceExport(null, [[key('one'), a]]), [[key('one'), b]]).sessions[key('one')];
+  const merged = merge(first, later);
+  assert.deepEqual(merged.events, first.events);
+  assert.equal(merged.startedAt, first.startedAt);
+  assert.equal(merged.updatedAt, later.updatedAt);
+  assert.equal(usableTrace(merged), true);
+  assert.equal(merged.lostWrites, 0);
+  assert.deepEqual(merged.capped, { at: first.capped.at, turns: 3, events: resumed.events.length + 8 });
+  assert.deepEqual(merge(later, first), merged);
+  assert.deepEqual(merge(merged, first), merged);
+  assert.deepEqual(merge(merged, later), merged);
+  assert.equal(merge({ ...first, capped: null }, later).capped.turns, 2);
+});
+
+for (const [reason, firstMarks, laterMarks] of [
+  ['the earlier recording has a gap', ['gap'], ['resume', 'mid-session']],
+  ['the later recording follows Delete history', [], ['reset', 'mid-session']],
+])
+  test(`export still excludes diverging recordings when ${reason}`, () => {
+    const first = { ...initial(), incomplete: firstMarks };
+    const later = appendTrace(
+      newTrace(NOW + 10, { configured, config, loop }, laterMarks),
+      [event(NOW + 11)],
+      NOW + 11,
+    );
+    const merged = mergeTraceExport(null, [
+      [key('one'), first],
+      [key('one'), later],
+    ]).sessions[key('one')];
+    assert.equal(merged.startedAt, later.startedAt);
+    assert.deepEqual(merged.incomplete, [...firstMarks, ...laterMarks, 'conflict']);
+    assert.equal(usableTrace(merged), false);
+  });
+
+for (const resetBeforePrefix of [false, true])
+  test(`export ${resetBeforePrefix ? 'keeps' : 'excludes'} the prefix when Delete history predates ${resetBeforePrefix ? 'both recordings' : 'only the restart'}`, () => {
+    const first = appendTrace(initial(), [event()], NOW + 1);
+    const later = newTrace(NOW + 10, { configured, config, loop }, ['mid-session']);
+    const resetAt = resetBeforePrefix ? NOW - 1 : NOW + 5;
+    const merge = (a, b) =>
+      mergeTraceExport({ version: 1, resetAt, sessions: { [key('one')]: a } }, [[key('one'), b]], resetAt - 1);
+    for (const pair of [
+      [first, later],
+      [later, first],
+    ]) {
+      const merged = merge(...pair);
+      assert.equal(usableTrace(merged.sessions[key('one')]), resetBeforePrefix);
+      assert.equal(merged.sessions[key('one')].incomplete.includes('conflict'), !resetBeforePrefix);
+      assert.equal(merged.resetAt, resetAt);
+    }
+  });
+
+test('export rejects a nonnumeric stored Delete history time', () => {
+  assert.throws(() => mergeTraceExport({ version: 1, resetAt: 'yesterday', sessions: {} }, []), /invalid trace export/);
+});
+
 test('export never erases known taint/cap counts and marks divergent prefixes', () => {
   const cleanLong = appendTrace(initial(), [event()], NOW + 1);
   const taintedShort = appendTrace(initial(), [], NOW + 10, { lostWrites: 2 });
