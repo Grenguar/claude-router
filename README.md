@@ -73,6 +73,8 @@ _Usage: estimated cost against no routing for the same tokens. Sample data, not 
 
 Anthropic defaults: Haiku 5.5 for the `micro` and `low` tiers, Opus 5.5 for `medium` and `high`; some kinds of work use Sonnet 5.5 or Haiku instead. [All routes](docs/activity-routing.md#the-default-matrix).
 
+The Classifier tab shows how often a cheaper route went back up, including when you raised it, and counts interruptions separately.
+
 Savings and answer quality are not measured; costs shown are list-price estimates. [Evaluation](docs/evaluation.md).
 
 ## Control it

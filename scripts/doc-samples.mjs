@@ -479,7 +479,7 @@ export const paneViews = {
     notice: 'Saved: classifier Clef 2 → Clef Flash. Applies from the next turn.',
     lastWrite: { label: 'classifier Clef 2 → Clef Flash' },
     activityStore,
-    activityMetrics: { version: 1, latency: {}, downMoves: { moves: 7, escalations: 0 } },
+    activityMetrics: { version: 1, latency: {}, afterDown: { moves: 40, escalated: 1, overridden: 2, interrupted: 1 } },
   },
   usage: usageView({ usagePeriod: '7d', usageGroup: 'activity', usageOpen: 'activity:code' }),
   usageWhatIf: usageView({ usagePeriod: 'session', usageGroup: 'tier', usageCompare: true }),

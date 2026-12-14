@@ -9,12 +9,97 @@ const LOW = { micro: 0, low: 0.95, medium: 0.05, high: 0, uncertain: 0 };
 
 // One whole turn on the session's `model`: its prompt, a routed step, then turn.complete over a transcript where the
 // assistant called `tools`.
-async function turn(h, turnId, model, tools = []) {
+async function turn(h, turnId, model, tools = [], complete = {}) {
   await h.event('turn.start', { turnId, text: 'Next.' });
   h.messages(async () => [user('Next.')]);
   await drain(h.step({ ...step, turnId, model }));
   h.messages(async () => [user('Next.'), assistant('done', tools)]);
-  await h.event('turn.complete', { turnId });
+  await h.event('turn.complete', { turnId, ...complete });
+}
+
+test('a Table downgrade with activity routing off starts an outcome watch', async () => {
+  const h = harness(JEV_KEY);
+  h.files.set(CONFIG, JSON.stringify({ activityRouting: 'off' }));
+  h.model('claude-opus-5-5');
+  answering(h, jevResponse('low', LOW));
+  await h.event('session.start', { cwd: '/fixture' });
+  await turn(h, 't1', 'claude-opus-5-5');
+  assert.equal(h.loop().decision.reason, 'downgrade');
+  assert.equal(h.preferences.get('activity:metrics:v1:s1').afterDown.moves, 1);
+});
+
+test('an interrupted Table downgrade counts the move and prints interrupted in the end row', async () => {
+  const h = harness(JEV_KEY);
+  h.files.set(CONFIG, JSON.stringify({ activityRouting: 'off' }));
+  h.model('claude-opus-5-5');
+  answering(h, jevResponse('low', LOW));
+  await h.event('session.start', { cwd: '/fixture' });
+  await turn(h, 't1', 'claude-opus-5-5', [], { isAborted: true });
+  assert.equal(h.loop().decision.reason, 'downgrade');
+  assert.equal(h.preferences.get('decisions:v1:s1').rows.at(-1).after, 'interrupted');
+  assert.deepEqual(h.preferences.get('activity:metrics:v1:s1').afterDown, {
+    moves: 1,
+    escalated: 0,
+    overridden: 0,
+    interrupted: 1,
+  });
+  const { text } = await h.event('command.run', { command: 'router', args: 'decisions' });
+  assert.match(text, /end +tools .* {2}interrupted$/m);
+});
+
+test('a model switch during a watch counts once without adding a decision row', async () => {
+  const h = harness(JEV_KEY);
+  h.files.set(CONFIG, JSON.stringify({ activityRouting: 'off' }));
+  h.model('claude-opus-5-5');
+  answering(h, jevResponse('low', LOW));
+  await h.event('session.start', { cwd: '/fixture' });
+  await turn(h, 't1', 'claude-opus-5-5');
+  assert.equal(h.loop().decision.reason, 'downgrade');
+  const rows = h.preferences.get('decisions:v1:s1').rows;
+  assert.equal(rows.at(-1).after, 'moved');
+  h.model('claude-haiku-5-5');
+  await h.event('command.run', { command: 'model', origin: { kind: 'user' } });
+  await h.event('classic.PostModelSwitch', { source: 'picker' });
+  assert.deepEqual(h.preferences.get('activity:metrics:v1:s1').afterDown, {
+    moves: 1,
+    escalated: 0,
+    overridden: 1,
+    interrupted: 0,
+  });
+  assert.deepEqual(h.preferences.get('decisions:v1:s1').rows, rows);
+});
+
+for (const isAborted of [false, true]) {
+  test(`an observed move up ends the watch when the turn ${isAborted ? 'is interrupted' : 'finishes'}`, async () => {
+    const model = 'claude-sonnet-5-5';
+    const h = harness(JEV_KEY);
+    h.files.set(CONFIG, JSON.stringify({ activities: { ops: { low: { model: 'haiku', effort: 'medium' } } } }));
+    h.model(model);
+    const ops = jevResponse('low', LOW, 0, { ops: 0.81, code: 0.19 }, 'execute');
+    answering(h, jevResponse('low', LOW, 0, { code: 0.9, ops: 0.1 }), ops, ops);
+    await h.event('session.start', { cwd: '/fixture' });
+    await turn(h, 't1', model, ['Edit']);
+    await turn(h, 't2', model, ['Bash']);
+    assert.equal(h.loop().decision.reason, 'activity-down');
+    const turnId = 't3';
+    await h.event('turn.start', { turnId, text: 'Next.' });
+    h.messages(async () => [user('Next.')]);
+    await drain(h.step({ ...step, turnId, model }));
+    assert.equal(h.requests.at(-1).model, 'claude-haiku-5-5');
+    h.messages(async () => [user('Next.'), assistant('changed code', ['Edit']), toolResult('ok')]);
+    await drain(h.step({ ...step, turnId, model, index: 1, messageCount: 3 }));
+    assert.equal(h.loop().decision.reason, 'activity-up');
+    assert.equal(h.requests.at(-1).model, model);
+    await h.event('turn.complete', { turnId, isAborted });
+    await h.event('classic.PostModelSwitch', { source: 'sdk' });
+    assert.deepEqual(h.preferences.get('activity:metrics:v1:s1').afterDown, {
+      moves: 1,
+      escalated: 0,
+      overridden: 0,
+      interrupted: 0,
+    });
+    assert.equal(h.preferences.get('decisions:v1:s1').rows.at(-1).after, undefined);
+  });
 }
 
 const reply = { turns: 1, requests: 1, inputTokens: 1100, outputTokens: 10 };
@@ -359,7 +444,7 @@ test('with activity routing on, an ops turn moves from Sonnet to Haiku inside it
     since: metrics.since,
     // Two timed classifier answers in the fastest bucket, and one cheaper activity move with no escalation yet.
     latency: { jev: [2, ...Array(21).fill(0)] },
-    downMoves: { moves: 1, escalations: 0 },
+    afterDown: { moves: 1, escalated: 0, overridden: 0, interrupted: 0 },
     unpriced: { usage: 0, model: 0, ttl: 0, error: 0, comparison: 0 },
   });
   assert.deepEqual(h.view().activityMetrics, metrics);
@@ -420,7 +505,7 @@ test('a turn with activity routing off ends the watch after a cheaper activity m
   assert.equal(h.loop().decision.escalated, true);
   h.messages(async () => [...failing, assistant('done', ['Bash'])]);
   await h.event('turn.complete', { turnId: 't4' });
-  assert.deepEqual(h.view().activityMetrics.downMoves, { moves: 1, escalations: 0 });
+  assert.deepEqual(h.view().activityMetrics.afterDown, { moves: 1, escalated: 0, overridden: 0, interrupted: 0 });
 });
 
 test('turning routing off ends the watch after a cheaper activity move', async () => {
@@ -459,7 +544,7 @@ test('turning routing off ends the watch after a cheaper activity move', async (
   assert.equal(h.loop().decision.escalated, true);
   h.messages(async () => [...failing, assistant('done', ['Bash'])]);
   await h.event('turn.complete', { turnId: 't4' });
-  assert.deepEqual(h.view().activityMetrics.downMoves, { moves: 1, escalations: 0 });
+  assert.deepEqual(h.view().activityMetrics.afterDown, { moves: 1, escalated: 0, overridden: 0, interrupted: 0 });
 });
 
 test('a Manual turn ends the watch a cheaper move started while routing was turned off mid-turn', async () => {
@@ -501,7 +586,7 @@ test('a Manual turn ends the watch a cheaper move started while routing was turn
   assert.equal(h.loop().decision.escalated, true);
   h.messages(async () => [...failing, assistant('done', ['Bash'])]);
   await h.event('turn.complete', { turnId: 't4' });
-  assert.equal(h.view().activityMetrics.downMoves.escalations, 0);
+  assert.equal(h.view().activityMetrics.afterDown.escalated, 0);
 });
 
 test('turning routing off mid-turn and straight back on does not keep the watch for that move', async () => {
@@ -542,7 +627,7 @@ test('turning routing off mid-turn and straight back on does not keep the watch 
   assert.equal(h.loop().decision.escalated, true);
   h.messages(async () => [...failing, assistant('done', ['Bash'])]);
   await h.event('turn.complete', { turnId: 't4' });
-  assert.equal(h.view().activityMetrics.downMoves.escalations, 0);
+  assert.equal(h.view().activityMetrics.afterDown.escalated, 0);
 });
 
 test('turning routing off and back on before the turn finishes does not keep the watch for that move', async () => {
@@ -583,7 +668,7 @@ test('turning routing off and back on before the turn finishes does not keep the
   assert.equal(h.loop().decision.escalated, true);
   h.messages(async () => [...failing, assistant('done', ['Bash'])]);
   await h.event('turn.complete', { turnId: 't4' });
-  assert.equal(h.view().activityMetrics.downMoves.escalations, 0);
+  assert.equal(h.view().activityMetrics.afterDown.escalated, 0);
 });
 
 test('turning routing off and back on while the finished turn is recorded does not keep the watch for that move', async () => {
@@ -638,7 +723,7 @@ test('turning routing off and back on while the finished turn is recorded does n
   assert.equal(h.loop().decision.escalated, true);
   h.messages(async () => [...failing, assistant('done', ['Bash'])]);
   await h.event('turn.complete', { turnId: 't4' });
-  assert.equal(h.view().activityMetrics.downMoves.escalations, 0);
+  assert.equal(h.view().activityMetrics.afterDown.escalated, 0);
 });
 
 test('with activity routing on, a turn without an activity answer keeps the activity but ends the run', async () => {

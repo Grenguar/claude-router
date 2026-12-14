@@ -136,9 +136,10 @@
 <text x="250.2" y="547" fill="#d0d0d0" xml:space="preserve">  94%</text>
 <text x="289.2" y="547" fill="#7c7c7c" xml:space="preserve">  78 of 83</text>
 <text x="24.0" y="566" fill="#d0d0d0" xml:space="preserve">Cheaper → back up</text>
-<text x="172.2" y="566" fill="#7c7c7c" xml:space="preserve">░░░░░░░░░░</text>
-<text x="250.2" y="566" fill="#d0d0d0" xml:space="preserve">   0%</text>
-<text x="289.2" y="566" fill="#7c7c7c" xml:space="preserve">  0 of 7 cheaper moves · too few to judge</text>
+<text x="172.2" y="566" fill="#87d787" xml:space="preserve">█</text>
+<text x="180.0" y="566" fill="#7c7c7c" xml:space="preserve">░░░░░░░░░</text>
+<text x="250.2" y="566" fill="#d0d0d0" xml:space="preserve">   8%</text>
+<text x="289.2" y="566" fill="#7c7c7c" xml:space="preserve">  3 of 40 cheaper moves · 2 by you · 1 interrupted</text>
 <text x="24.0" y="585" fill="#d0d0d0" xml:space="preserve">Misses</text>
 <text x="172.2" y="585" fill="#d0d0d0" xml:space="preserve">code → read ×4 · ops → code ×1</text>
 <text x="24.0" y="623" fill="#87d787" xml:space="preserve">Saved: classifier Clef 2 → Clef Flash. Applies from the next turn.  </text>

@@ -348,12 +348,20 @@ test('modeLever names an effort-only change of the mode on the cell the band sho
 
 test('unpricedLine lists the routed replies left out of usage, by cause, and nothing without any', () => {
   assert.equal(unpricedLine(null), null);
-  assert.equal(unpricedLine({ version: 1, since: 1, latency: {}, downMoves: { moves: 0, escalations: 0 } }), null);
+  assert.equal(
+    unpricedLine({
+      version: 1,
+      since: 1,
+      latency: {},
+      afterDown: { moves: 0, escalated: 0, overridden: 0, interrupted: 0 },
+    }),
+    null,
+  );
   const metrics = {
     version: 1,
     since: 1,
     latency: {},
-    downMoves: { moves: 0, escalations: 0 },
+    afterDown: { moves: 0, escalated: 0, overridden: 0, interrupted: 0 },
     unpriced: { usage: 0, model: 2, ttl: 3, error: 0 },
   };
   assert.equal(
@@ -447,7 +455,7 @@ test('unpricedLine says reply for one and replies for several unavailable compar
     version: 1,
     since: 1,
     latency: {},
-    downMoves: { moves: 0, escalations: 0 },
+    afterDown: { moves: 0, escalated: 0, overridden: 0, interrupted: 0 },
     unpriced: { usage: 0, model: 0, ttl: 0, error: 0, comparison },
   });
   assert.match(unpricedLine(metrics(1)), /^Comparison unavailable: 1 routed reply;/);
