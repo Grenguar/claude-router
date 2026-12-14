@@ -47,6 +47,8 @@ export function validateProps(type, props) {
   }
   if (type === 'Button') {
     assert.ok(typeof props.label === 'string' || props.children !== undefined, 'Button needs a label or children');
+    // The supported engine rejects the entire pane for a punctuation hotkey.
+    if (props.hotkey !== undefined) assert.match(props.hotkey, /^[a-z0-9]$/, `Button ${props.key}: invalid hotkey`);
     // The engine types `plain` as `true`: a Button that is not plain leaves it out.
     assert.ok(props.plain === undefined || props.plain === true, `Button ${props.key}: plain is true or absent`);
   }

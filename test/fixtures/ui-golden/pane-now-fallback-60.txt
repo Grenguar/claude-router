@@ -78,8 +78,8 @@ Box flexDirection="column"
   Box
     Text dimColor=true
       "  Effort    "
-    Button hotkey="-" key="effort-down" label="−"
-    Button hotkey="+" key="effort-up" label="+"
+    Button key="effort-down" label="−"
+    Button key="effort-up" label="+"
   Box
     Text dimColor=true
       "  Pin tier  "

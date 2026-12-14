@@ -21,7 +21,7 @@ for (const surface of ['terminal', 'graphical'])
         details: { key: 'route-details', label: 'Hide candidates', hotkey: 'd', press: () => calls.push('details') },
         candidates: ['sonnet@high · 2.5 · plan · target'],
         pendingEffort: 'Opus high · cache shared',
-        efforts: [{ key: 'effort-up', label: '+', hotkey: '+', press: () => calls.push('up') }],
+        efforts: [{ key: 'effort-up', label: '+', press: () => calls.push('up') }],
       });
       const tree =
         surface === 'terminal'
