@@ -150,13 +150,19 @@ test('a listed plugin agent is routed by its listing', async () => {
   assert.equal((await h.spawn(ccThingz('dev-flow:reviewer'))).sent.model, 'claude-sonnet-5-5');
 });
 
-test('a classify type asks with the task text alone and runs a clearly hard task on heavy', async () => {
+test('a classify type asks with masked task text alone and runs a clearly hard task on heavy', async () => {
   const h = await started({ subagentRouting: 'on' });
   const bodies = answering(h, HARD);
-  const { sent } = await h.spawn(spawnInput({ subagentType: 'general-purpose', prompt: 'Design the cache layer.' }));
+  const { sent } = await h.spawn(
+    spawnInput({
+      subagentType: 'general-purpose',
+      description: 'Locate cache key, not Bearer description-fixture',
+      prompt: 'Design the cache layer.\nCACHE_KEY=spawn-fixture',
+    }),
+  );
   assert.equal(sent.model, 'claude-opus-5-5');
   assert.deepEqual(bodies[0].state, {
-    currentRequest: { text: 'Locate cache key\nDesign the cache layer.' },
+    currentRequest: { text: 'Locate cache key, not Bearer [redacted]\nDesign the cache layer.\nCACHE_KEY=[redacted]' },
     recentDialogue: [],
   });
 });

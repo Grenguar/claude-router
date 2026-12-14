@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Router masks secret-shaped text, such as private keys, API tokens, `Authorization` headers and `*_KEY=` lines, before it sends text to the classifier. Set `context.redactSecrets` to `false` to turn this off.
+
 ## 1.39.0 (2026-12-14)
 
 - Open **Now** in `/router` to see the current route and adjust effort for one turn. With Auto or Shadow, compare the target with the move and press **D** to inspect candidates. On Now, use the **Discard** button to drop unsaved settings.
