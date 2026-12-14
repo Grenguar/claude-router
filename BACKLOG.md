@@ -6,8 +6,40 @@ Ideas and minor issues that can wait for the next release. Add an item when you 
 
 - **Failover attribution and resume.** `StopFailure` gives neither the model ID nor retry-after. Check attribution when Claude Code falls back after the last Router request. Decide whether to persist model holds across resume. Availability holds already back off; account holds persist. A resumed agent keeps its first model.
 - **Incremental tool evidence.** Measure transcript reads on long tool loops. Share one snapshot per step before considering `PostToolUse` and `PostToolUseFailure`. Preserve rewind, compaction and interrupted-turn behavior.
-- **Session-credential classifier.** Check whether the supported engine can classify with the session's credentials and how that counts against quota. Ollama already works without a key.
+- **Session-credential classifier (1.41 candidate).** The [1.40 spike](docs/plans/2026-12-14-zero-key-classifier.md) found `$.model.complete` in the floor build, but its contract and runtime behavior there are not verified. First add a `test:plugin` engine test, which CI runs on `MIN_CLAUDE_CODE`. Then measure latency, routing quality, billing and hook recursion before an opt-in design. Ollama stays the explicit zero-key option.
 - **Classification while typing.** Defer until measured waits justify it. Never send a draft without explicit opt-in.
+
+## Outcomes and proof
+
+- **Randomized holdout.** Design one after the **Cheaper → back up** counts have run for a few weeks, so the result can say whether routing helped.
+- **`/router report`.** A paste-able summary of the counts and savings, once there is data to report.
+- **Review moves.** A background review's mid-turn cheaper move opens no watch, so the counts undercount moves. Count them if the data shows such moves are common.
+- **Move-turn switches.** A model switch or `/router off` during the cheaper-move turn drops that sample instead of counting an override. Revisit if the counts stay thin.
+- **Bar over 100%.** Delete history in another session can empty the metrics record while an outcome still lands, so escalated and overridden can exceed moves. `verdictBar` does not clamp.
+- **Secret masking.** The compound key rule takes only an exact `api`, `secret`, `private` or `access` prefix, so `myapikey` stays unmasked. Match the prefix as an ending.
+- **Undecodable trace.** A stored trace that stays unreadable blocks that session's trace writes and fails `/router trace export` instead of exporting the readable traces of other sessions.
+
+## Developer routing
+
+### P0
+
+- **Exact one-turn pin.** Let the developer pin a model and effort instead of a tier. Keep the selection through tool calls, then restore automatic routing. Explain a blocked pin instead of silently substituting another model.
+- **Named routing profiles.** Save and switch policies within a session. Reuse the trusted connection, model catalog and credentials. Show which profile applies to the project.
+- **Classifier-free routing.** Make local rules an explicit choice, distinct from missing credentials or a classifier outage. Use pins, task signals and a baseline for unknown work. Make no classifier calls, including reviews and subagent starts.
+- **Per-model cache policy.** Let models override the profile cache mode, write costs and sharing across efforts. Compare a warm incumbent with a cold switch in a mixed profile. Keep unknown cache reuse distinct from a miss.
+
+### P1
+
+- **Task overrides.** Apply a mode, profile or model across turns until the developer clears it. Show the active override. Give a one-turn pin priority, then resume the task policy. Measure task boundaries before adding automatic expiry.
+- **Local System One.** Try the existing `system-one` adapter with Ollama at `/v1/systemone`. Compare tier, activity, phase, continuation and cold and warm latency with the current chat adapter. Keep the chat path for other models.
+- **Catalog diagnostics.** Compare the effective routes, Auto candidates, fallbacks and subagent models with a local `claude-proxy` catalog snapshot. Report missing IDs, effort conflicts and missing capability evidence separately. Do not change permissions or send prompts.
+- **Rejected candidates.** Show why Auto kept or excluded each alternative in the decision details. Distinguish hard limits, holds, missing evidence and cache costs.
+- **Operation classification in shadow.** Distinguish operations such as rename, refactor and diagnose from goal, phase and difficulty. Measure whether operation-specific evidence improves selection before changing live routes. Fall back to activity evidence for sparse results.
+- **Paired task evaluation.** Use the [paired benchmark proposal](docs/evaluation.md#paired-benchmark-proposal) to compare fixed strong and economical models, local rules, Table and Auto. Report acceptance, cost per accepted task, time, retries, switches, cache reuse, classifier overhead and manual overrides.
+
+### P2
+
+- **Managed profiles.** Pilot a versioned team default through a marketplace, a managed installer or a development image. Exercise updates and rollback. Preserve local overrides without letting a repository redirect credentials or classifier traffic.
 
 ## Live checks
 
@@ -25,16 +57,17 @@ Ideas and minor issues that can wait for the next release. Add an item when you 
 - **Agents.** Evaluate Open on the tool row itself via `ToolUse`. The band currently needs a spawn record, so agents started while routing was off or by another plugin can be missing. Desktop buttons have no model colour.
 - **Meter.** Compare `Progress` with the four SVG bars in `lib/ui/graphical/meter.mjs`.
 - **Route line.** Consider the previous route, per-turn cost comparison, a detail card and a Policy control for `/router line`. Bound state growth: `$.state` has no delete, so each placed row keeps a record until session end.
+- **Narrow verdict notes.** Below 72 columns a Classifier verdict note can break inside a part (`· 1` / `interrupted`). Wrap at ` · ` instead.
 
 ## Packaging
 
 - The marketplace clones tests and experiments too. Compare the published npm package with the GitHub source in a clean install; check the file list with `npm run pack:dry`.
-- Check whether the npm allowlist needs `CHANGELOG.md` and developer docs.
 
 ## Tests and code quality
 
 - `fitSegments` cannot shorten a first segment whose text parts are each no longer than the overflow (a route of short words in a window of about 14 columns); it draws the segment whole.
 - Add deterministic concurrent-store tests for writers racing a trace reset, conflict merge or failed write. Single-writer reset and failure tests already exist.
+- Only `test/hook-store-calls.test.mjs` checks that a turn with classification off writes metrics once per outcome turn. Add a test if a later change touches `recordFinishedTurn`.
 - Pass a time zone to formatters so tests need not set `process.env.TZ`.
 - Test hover spans as band model data instead of inferring them from `left` and absolute positioning.
 - Split the large `hook-pane`, `hook-auto`, `auto-engine`, `config`, `panel` and view test files.
