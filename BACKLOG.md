@@ -68,6 +68,7 @@ Ideas and minor issues that can wait for the next release. Add an item when you 
 - `fitSegments` cannot shorten a first segment whose text parts are each no longer than the overflow (a route of short words in a window of about 14 columns); it draws the segment whole.
 - Add deterministic concurrent-store tests for writers racing a trace reset, conflict merge or failed write. Single-writer reset and failure tests already exist.
 - Only `test/hook-store-calls.test.mjs` checks that a turn with classification off writes metrics once per outcome turn. Add a test if a later change touches `recordFinishedTurn`.
+- `types/index.d.ts` is outside `tsc -p tsconfig.json`; only plugin validation reads it, so `RouterActivityMetrics` drifted unnoticed in 1.40. Check whether it can join the tsconfig include, or tie the type to the JSDoc of `readMetrics`.
 - Pass a time zone to formatters so tests need not set `process.env.TZ`.
 - Test hover spans as band model data instead of inferring them from `left` and absolute positioning.
 - Split the large `hook-pane`, `hook-auto`, `auto-engine`, `config`, `panel` and view test files.
