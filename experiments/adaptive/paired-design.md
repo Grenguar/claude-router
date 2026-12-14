@@ -1,0 +1,7 @@
+# Paired-task dry-run design (offline; not authorized to execute)
+
+The manifest defines twelve concrete synthetic engineering scenarios, independent acceptance intent, and four arms. Use isolated, identical fixtures. A hidden-check author works independently of arm prompts. Per task, sort arms by SHA-256(seed + ':' + taskId + ':' + arm); record the order before execution.
+
+The manifest's illustrative catalog and caps yield the spend estimate: maximum input price × input tokens + maximum output price × output tokens + cache-write upper bound per attempt; multiply by attempts and total runs, then add 20% contingency and round up to cents. For the current example: 48 runs × 2 attempts × ($0.006 input + $0.015 output + $0.06 cache write) = $7.776; with contingency the ceiling is $9.34. This is a design estimate, not authorization or invoice prediction. Unknown/unpriced routes block execution; replace the synthetic rates with an approved catalog and require an operator-set ceiling.
+
+Cap each arm at two attempts and 30 minutes, with 48 total arm-runs and a hard spend stop. Hidden checks assess task acceptance, not observed test-command status. Missing results are not measured, never pass. Report paired pass/fail flips against baseline Auto and each control, plus requests, switches/reversals, cache counters, payment pools and unknowns separately. No pooling catalogs or quality/invoice inference from replay. No provider calls, credentials or live runner. Separate operator approval and isolation review are required before execution.
