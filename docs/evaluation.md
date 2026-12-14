@@ -123,6 +123,9 @@ These mark the whole session **incomplete**, and replay excludes it:
 | `reset`                        | Delete history cleared a trace the session was still writing                                                                                                                                                                       |
 | `reload`, `resume`             | The stored record could not be read. Records written before version 3 also carry these, `store-guard` and `lost-write` for any reload, resume or refused write                                                                     |
 
+A merge with a usable earlier export of the same session keeps that export as a capped prefix and counts the
+restarted recording's turns and events as omitted, unless the later recording carries `reset`.
+
 Freshness requires the first main request (index 0), no saved loop or trace, and readable normalized request
 history with no assistant messages. Injected startup reminders are user rows and do not make a trace incomplete;
 `classic.SessionStart` is not required. Unreadable or malformed history, a reload with no stored trace and late enable are conservative.
@@ -133,11 +136,9 @@ router config. The command also works after switching back to `table`; ordinary 
 Exports overwrite their previous JSON after merging; near 3 MiB, a new dated `router-traces-*.json` file receives
 the retained snapshot instead. Keep all export files for offline replay. For the same recording start, a merge
 keeps the longest compatible prefix, even if the shorter one is newer, and preserves known taint and conflicts.
-If recording had to start over after a resume, merging with a usable earlier recording keeps it as a capped
-prefix and counts the later recording's turns and events as omitted. A later `reset` prevents this recovery.
 **Delete history** clears stored traces in any mode, this session's at once and other sessions' in the background.
-Exported files remain user-owned:
-the host filesystem API has no unlink operation.
+Exports skip stored traces from before the last reset. Existing export files remain user-owned: the host filesystem
+API has no unlink operation.
 
 There is no live exposure, routing-quality result or savings claim from this recorder yet.
 
@@ -157,7 +158,7 @@ The implementation follows [design §5.1 and §6 step 5](plans/2026-11-16-auto-r
 
 1. Merge sessions using the [recorder’s merge rules](#what-ends-a-recording-and-what-makes-a-session-unusable).
    Keep usable capped prefixes and report omitted turns and events separately, including any already capped in
-   a later recording. If recording restarted more than once, the omitted counts are a lower bound: merging takes
+   a later recording. When several recordings contribute omissions, the counts are a lower bound: merging takes
    the maximum, not the sum, so repeated exports do not double-count omissions.
 2. Replay the table chain from **only** its initial header, applying config, controls, history preparation/resets,
    choose/observed/continue operations and responses. Compare every recorded decision and request model/effort.
