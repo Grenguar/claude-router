@@ -206,6 +206,7 @@ for (const [name, userFile, message] of [
   ['activityMass above 1', { policy: { activityMass: 1.5 } }, /policy\.activityMass/],
   ['a negative activityMass', { policy: { activityMass: -0.1 } }, /policy\.activityMass/],
   ['fractional text chars', { context: { maxTextChars: 1.5 } }, /context\.maxTextChars/],
+  ['redaction as a string', { context: { redactSecrets: 'false' } }, /context\.redactSecrets must be a boolean/],
   ['an unknown long-context key', { models: { haiku: { longContext: { over: 1 } } } }, /longContext\.over/],
   ['a long context that is not an object', { models: { haiku: { longContext: 5 } } }, /longContext must be/],
   ['a fractional long-context threshold', { models: { haiku: { longContext: { above: 1.5 } } } }, /above/],
