@@ -3,7 +3,7 @@ import test from 'node:test';
 import { renderBand, switchToast } from '../lib/band.mjs';
 import { DEFAULTS } from '../lib/config.mjs';
 import { GATEWAY_SETTINGS } from '../lib/display.mjs';
-import { bandSegments, fitSegments } from '../lib/ui/model/band.mjs';
+import { bandSegments, fitSegments, lineWidth, SEPARATOR } from '../lib/ui/model/band.mjs';
 import { partGlyphs } from '../lib/ui/terminal/band.mjs';
 import { toneColor } from '../lib/ui/tokens.mjs';
 import { BAND_STATES } from './band-states.mjs';
@@ -52,6 +52,23 @@ test('the engine shows as a chip only when it is not the table default; the rout
     ' quality ',
   ]);
   assert.deepEqual(chips(DEFAULTS, { mode: 'cost', source: 'session' }), [' cost ']);
+});
+
+test('the profile shows as a chip before the engine and mode, and drops before them when the band is narrow', () => {
+  const routed = { mode: 'auto', phase: 'routed', tier: 'low', selectedModel: 'claude-sonnet-5-5', effort: 'medium' };
+  const ready = { mode: 'auto', phase: 'ready', nativeModel: 'claude-sonnet-5-5' };
+  const chips = (config, view, columns = Infinity) =>
+    fitSegments(bandSegments(config, view, null, quiet), columns)
+      .flatMap((s) => s.parts)
+      .filter((p) => p.chip)
+      .map((p) => p.text);
+  const config = { ...DEFAULTS, routingEngine: 'auto', profileLabel: 'claude-team · model-proxy' };
+  for (const view of [routed, ready]) {
+    assert.deepEqual(chips({ ...DEFAULTS, routingEngine: 'auto' }, view), [' auto ', ' balanced ']);
+    assert.deepEqual(chips(config, view), [' claude-team · model-proxy ', ' auto ', ' balanced ']);
+    const full = lineWidth(bandSegments(config, view, null, quiet), SEPARATOR);
+    assert.deepEqual(chips(config, view, full - 1), [' auto ', ' balanced ']);
+  }
 });
 
 test('a wide band shows the warning, the route kept and the reason', () => {

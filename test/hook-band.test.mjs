@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { band, CONFIG, controls, drain, harness, start, step, texts } from './harness.mjs';
 
@@ -12,6 +13,23 @@ test('the band shows the tier meter, route, reason and context after a routed re
   assert.match(line, /ctx [▰▱]+ \d+% {3}cache \d+% last/);
   assert.ok(buttons.some((node) => node.key === 'details'));
   assert.doesNotMatch(line, /Jev Router/);
+});
+
+test('the band names the profile only when it is not ~/.claude/router.json', async () => {
+  const plain = harness();
+  plain.env.delete('CLAUDE_CONFIG_DIR');
+  await start(plain);
+  assert.match((await band(plain)).line, /ready\s+balanced/);
+  const proxy = harness();
+  proxy.env.set('CLAUDE_ROUTER_PROVIDER', 'model-proxy');
+  proxy.files.set(
+    '/fixture/team/model-proxy-router.json',
+    readFileSync(new URL('./fixtures/model-proxy-router.json', import.meta.url), 'utf8'),
+  );
+  proxy.model('deepseek-flash[1m]');
+  await start(proxy);
+  const { line } = await band(proxy);
+  assert.match(line, /ready\s+team · model-proxy\s/);
 });
 
 test('a narrow band drops context and reason before the route', async () => {

@@ -6,10 +6,20 @@ import { readMetrics } from '../lib/activity-stats.mjs';
 import { loadConfig, resolveRoute } from '../lib/config.mjs';
 import { cacheState, coldWriteUsd, inputBounds } from '../lib/cost.mjs';
 import { unpricedLine } from '../lib/display.mjs';
+import { profileLabel } from '../lib/providers.mjs';
 import { isSameModel } from '../lib/route.mjs';
 import { compareReply } from '../lib/savings.mjs';
 import { passReason, typeRoute } from '../lib/subagents.mjs';
 import { drain, harness, press, projectPatch, start, step, texts } from './harness.mjs';
+
+test('a profile label names the config folder unless it is ~/.claude, then the provider unless it is Anthropic', () => {
+  assert.equal(profileLabel('/home/a/.claude', '/home/a', 'anthropic'), null);
+  assert.equal(profileLabel('/home/a/.claude/', '/home/a', 'anthropic'), null);
+  assert.equal(profileLabel('/home/a/.claude', '/home/a', 'model-proxy'), 'model-proxy');
+  assert.equal(profileLabel('/home/a/.claude-team', '/home/a', 'anthropic'), 'claude-team');
+  assert.equal(profileLabel('/home/a/.claude-team/', '/home/a', 'model-proxy'), 'claude-team · model-proxy');
+  assert.equal(profileLabel('/srv/work', undefined, 'anthropic'), 'work');
+});
 
 test('provider models match the documented modality and effort fixture', () => {
   const fixture = JSON.parse(readFileSync(new URL('./fixtures/provider-support.json', import.meta.url), 'utf8'));
