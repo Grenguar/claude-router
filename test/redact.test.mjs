@@ -23,6 +23,7 @@ for (const [name, token] of [
 for (const [input, expected] of [
   ['Authorization: Basic fake-fixture\r\nAccept: text/plain', 'Authorization: [redacted]\r\nAccept: text/plain'],
   ['Try "Bearer fake-fixture==".', 'Try "Bearer [redacted]".'],
+  ['Try Bearer head..fake-fixture.payload.tag.', 'Try Bearer [redacted].'],
   ['export EXAMPLE_KEY="not a real key"', 'export EXAMPLE_KEY=[redacted]'],
   ['  example_Token: nope', '  example_Token: [redacted]'],
   ['EXAMPLE_SECRET=nope', 'EXAMPLE_SECRET=[redacted]'],
