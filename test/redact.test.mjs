@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { buildRequest } from '../lib/classifier-apis.mjs';
+import { loadConfig } from '../lib/config.mjs';
 import { CLIP_MARKER, clip } from '../lib/facts.mjs';
 import { redactSecrets } from '../lib/redact.mjs';
 
@@ -22,8 +24,23 @@ for (const [name, token] of [
 
 for (const [input, expected] of [
   ['Authorization: Basic fake-fixture\r\nAccept: text/plain', 'Authorization: [redacted]\r\nAccept: text/plain'],
-  ['Try "Bearer fake-fixture==".', 'Try "Bearer [redacted]".'],
+  ['{"Authorization": "Basic dXNlcjpwYXNz"}', '{"Authorization": "[redacted]"}'],
+  ["{'Authorization': 'Token abc'}", "{'Authorization': '[redacted]'}"],
+  ['Try "Bearer fake-fixture-value==".', 'Try "Bearer [redacted]".'],
+  ['Try Bearer fake-example-000.', 'Try Bearer [redacted].'],
   ['Try Bearer head..fake-fixture.payload.tag.', 'Try Bearer [redacted].'],
+  ['- POSTGRES_PASSWORD=fake-value', '- POSTGRES_PASSWORD=[redacted]'],
+  ["* 'clientSecret': 'abc'", "* 'clientSecret': [redacted]"],
+  ['"api_key": "abc"', '"api_key": [redacted]'],
+  ['const API_KEY = "abc"', 'const API_KEY = [redacted]'],
+  ['let ACCESS_TOKEN = "abc"', 'let ACCESS_TOKEN = [redacted]'],
+  ['var CLIENT_SECRET = "abc"', 'var CLIENT_SECRET = [redacted]'],
+  ['ENV API_KEY=abc', 'ENV API_KEY=[redacted]'],
+  ['apiKey: abc', 'apiKey: [redacted]'],
+  ['db.password=abc', 'db.password=[redacted]'],
+  ['db-password=abc', 'db-password=[redacted]'],
+  ['Password: reset emails fail', 'Password: [redacted]'],
+  ['APIKEY=abc', 'APIKEY=[redacted]'],
   ['export EXAMPLE_KEY="not a real key"', 'export EXAMPLE_KEY=[redacted]'],
   ['  example_Token: nope', '  example_Token: [redacted]'],
   ['EXAMPLE_SECRET=nope', 'EXAMPLE_SECRET=[redacted]'],
@@ -40,6 +57,13 @@ const end = '-----END OPENSSH PRIVATE KEY-----';
 
 test('redacts a complete private key block and leaves the next line', () => {
   assert.equal(redactSecrets(`First\n${begin}\nnot a key\n${end}\nNext`), 'First\n[redacted]\nNext');
+});
+
+test('redacts a PGP private key block through its matching END label', () => {
+  const label = 'PGP PRIVATE KEY';
+  const begin = `-----BEGIN ${label} BLOCK-----`;
+  const end = `-----END ${label} BLOCK-----`;
+  assert.equal(redactSecrets(`${begin}\nnot a key\n-----END ${label}-----\n${end}\nNext`), '[redacted]\nNext');
 });
 
 test('redacts a private key block cut by clip without losing the unrelated tail', () => {
@@ -60,10 +84,26 @@ test('redacts an unterminated private key block to the end of the text', () => {
 test('leaves ordinary words, hashes, UUIDs, base64 image names, and short prefix examples alone', () => {
   const text = [
     'Change the password before sharing.',
+    'the bearer of bad news',
+    'a Bearer token header',
+    'Try Bearer fake-example-00.',
+    'monkey: primate',
+    'Turkey: country',
+    'keyboard: unplugged',
+    'Key: press Enter',
+    'key: value',
+    '{"api_key":"not retained as a NAME line"}',
     '452f429090abcdef12345678901234567890abcd',
     '123e4567-e89b-12d3-a456-426614174000',
     'aW1hZ2UtbmFtZS5wbmc=.png',
     'sk-short ghp_short gho_short github_pat_short glpat-short xoxb-short AKIAshort AIzashort',
   ].join('\n');
   assert.equal(redactSecrets(text), text);
+});
+
+test('classifier requests still redact when an older config omits the setting', () => {
+  const config = loadConfig();
+  const { recentTurns, maxTextChars } = config.context;
+  const body = buildRequest({ ...config, context: { recentTurns, maxTextChars } }, 'API_KEY=fake-value', []);
+  assert.equal(body.state.currentRequest.text, 'API_KEY=[redacted]');
 });

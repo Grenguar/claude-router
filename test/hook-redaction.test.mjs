@@ -38,7 +38,7 @@ test('a background review masks its retained prompt, active goal, current step a
   const h = harness(JEV_KEY);
   h.model('claude-opus-5-5');
   const bodies = answering(h, jevResponse('medium', { medium: 1 }, 0, { code: 1 }));
-  const phase = 'Current step: Bearer step-fixture';
+  const phase = 'Current step: Bearer step-fixture-value';
   const messages = [user('Earlier request.'), assistant(prior), user(prompt)];
   await startTurn(h, messages, { policy: { reviewEveryRequests: 1 } });
   messages.push(assistant(phase));
