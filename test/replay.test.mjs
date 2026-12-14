@@ -715,6 +715,11 @@ for (const [name, value, message] of [
   ['an export with no version', {}, /expected version 1 sessions object/],
   ['sessions that are null', { version: 1, sessions: null }, /expected version 1 sessions object/],
   ['sessions that are a list', { version: 1, sessions: [] }, /expected version 1 sessions object/],
+  [
+    'an invalid Delete history time',
+    { version: 1, sessions: {}, resetAt: 'yesterday' },
+    /invalid trace export reset time/,
+  ],
   ['a session with no events', { version: 1, sessions: { secret: {} } }, /expected events array/],
   ['an event with no timestamp', eventsExport({ type: 'end' }), /event timestamp required/],
   ['an event timestamp that is not finite', eventsExport({ type: 'end', at: Number.NaN }), /event timestamp required/],

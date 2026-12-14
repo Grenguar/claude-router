@@ -467,6 +467,28 @@ for (const [reason, firstMarks, laterMarks] of [
     assert.equal(usableTrace(merged), false);
   });
 
+for (const resetBeforePrefix of [false, true])
+  test(`export ${resetBeforePrefix ? 'keeps' : 'excludes'} the prefix when Delete history predates ${resetBeforePrefix ? 'both recordings' : 'only the restart'}`, () => {
+    const first = appendTrace(initial(), [event()], NOW + 1);
+    const later = newTrace(NOW + 10, { configured, config, loop }, ['mid-session']);
+    const resetAt = resetBeforePrefix ? NOW - 1 : NOW + 5;
+    const merge = (a, b) =>
+      mergeTraceExport({ version: 1, resetAt, sessions: { [key('one')]: a } }, [[key('one'), b]], resetAt - 1);
+    for (const pair of [
+      [first, later],
+      [later, first],
+    ]) {
+      const merged = merge(...pair);
+      assert.equal(usableTrace(merged.sessions[key('one')]), resetBeforePrefix);
+      assert.equal(merged.sessions[key('one')].incomplete.includes('conflict'), !resetBeforePrefix);
+      assert.equal(merged.resetAt, resetAt);
+    }
+  });
+
+test('export rejects a nonnumeric stored Delete history time', () => {
+  assert.throws(() => mergeTraceExport({ version: 1, resetAt: 'yesterday', sessions: {} }, []), /invalid trace export/);
+});
+
 test('export never erases known taint/cap counts and marks divergent prefixes', () => {
   const cleanLong = appendTrace(initial(), [event()], NOW + 1);
   const taintedShort = appendTrace(initial(), [], NOW + 10, { lostWrites: 2 });

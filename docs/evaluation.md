@@ -137,8 +137,9 @@ Exports overwrite their previous JSON after merging; near 3 MiB, a new dated `ro
 the retained snapshot instead. Keep all export files for offline replay. For the same recording start, a merge
 keeps the longest compatible prefix, even if the shorter one is newer, and preserves known taint and conflicts.
 **Delete history** clears stored traces in any mode, this session's at once and other sessions' in the background.
-Exports skip stored traces from before the last reset. Existing export files remain user-owned: the host filesystem
-API has no unlink operation.
+Exports skip stored traces from before the last reset. Each export records the last Delete history time, when
+known, so a merge cannot recover a pre-reset recording as a capped prefix. Existing export files remain user-owned:
+the host filesystem API has no unlink operation.
 
 There is no live exposure, routing-quality result or savings claim from this recorder yet.
 
