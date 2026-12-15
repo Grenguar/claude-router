@@ -35,6 +35,8 @@ test('only the events that Router from this checkout handled are counted', () =>
 test('a turn still works while its spinner counts, whatever its subagents finished', () => {
   assert.equal(working('⏺ Explore(find it)\n✢ Metamorphosing… (4s · ↓ 90 tokens)\n❯ '), true);
   assert.equal(working('✳ Philosophizing… (1m 12s · ↓ 91 tokens)\n❯ '), true);
+  assert.equal(working('✻ Polishing… (running UserPromptSubmit hooks… 2/3 · 18s · ↓ 622 tokens)\n❯ '), true);
+  assert.equal(working('⏺ Listed 3 files… (ctrl+o to expand)\n❯ '), false);
   assert.equal(working('⏺ Done\n✻ Cooked for 43s · done 10:47 AM\n❯ '), false);
 });
 

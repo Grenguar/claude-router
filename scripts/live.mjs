@@ -47,8 +47,8 @@ export function buttonAt(screen, label) {
 export const settled = (log, event) =>
   log.split('\n').filter((line) => line.includes('router@inline') && line.includes(` ${event} settled`)).length;
 
-/** Whether the screen shows a spinner with its time, as `✢ Metamorphosing… (4s · ↓ 90 tokens)`. */
-export const working = (screen) => /… \((?:\d+m )?\d+s\b/.test(screen);
+/** Whether the screen shows a spinner with its time: `✢ Metamorphosing… (4s · ↓ 90 tokens)`, or hooks before the time. */
+export const working = (screen) => /… \([^)\n]*\b\d+s\b/.test(screen);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const agterm = (...args) =>
