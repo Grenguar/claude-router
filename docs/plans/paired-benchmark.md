@@ -15,34 +15,9 @@ At that size the benchmark is a smoke gate for clear regressions. It cannot prov
 
 ## What exists
 
-`scripts/benchmark-routing.mjs` is the harness. Its manifest, `test/fixtures/benchmark-routing.json`, holds 24 synthetic expected-output tasks, each with a `json-equal` check. 16 are `development` and 8 are `heldout`. Three development tasks are the smoke set.
-
-These tasks test the harness. They are not calibrated engineering tasks or a quality result. Their activity labels are fixture metadata, not reference classifications. Shadow-disagreement sources are not yet added.
-
-```sh
-node scripts/benchmark-routing.mjs --dry-run
-node scripts/benchmark-routing.mjs --dry-run --smoke
-node --test test/benchmark-routing.test.mjs
-```
-
-The dry run prints the manifest's SHA-256, run counts, token and rate assumptions, and a list-price estimate. It uses the built-in catalog's maximum prices through `ratesAt`.
+The [benchmark harness](../evaluation.md#benchmark-harness) runs 24 synthetic tasks: 16 are `development` and 8 are `heldout`. They test the harness, not engineering work, and none comes from a shadow disagreement yet. Its only live path is a three-task smoke run of the installed release.
 
 The full matrix is 24 tasks × 2 engines × 3 modes × 2 repeats, which is 288 runs. These are toy tasks. An engineering run can make many inference calls, tool calls and retries, so it needs new token, request, effort and provider budgets before any run.
-
-### Installed-release smoke
-
-`node scripts/benchmark-routing.mjs --live --smoke` is the only live path. It bills, so run it only with approval.
-
-- It runs the three development tasks once under `table` and `balanced`.
-- It uses the installed release through `zsh -ic` and `claude-mp-work -p`. It loads no checkout plugin.
-- The selected profile must stay `table`. `--setting-sources user`, a strict empty MCP config and no tools limit the surface. Init metadata must show exactly one router at the installed user path.
-- Each call sets `CLAUDE_CODE_MAX_OUTPUT_TOKENS=512`, one agentic turn and a CLI budget of $0.40. A run reserves $1.20 for three calls in a file under `.pi/`, and the file blocks automatic reruns.
-- It hashes the profile before and after each call. It restores the active environment files and checks them after success, failure, timeout or a handled interrupt. A kill signal, a power loss and detached processes are not covered.
-- `--live` without `--smoke` always fails with an error.
-
-The recorded [smoke result](../../experiments/mod-router/results/benchmark-harness-smoke.json) has three passing checks, 19,298 ms of summed subprocess time and $0.0098816 of CLI-reported price. It ran on installed Router 1.23.1, and its manifest hash matches the current dry run. CLI usage metadata names DeepSeek Flash for two calls and GLM Flash for one. Backend identity is not verified. The result tests harness mechanics only. It says nothing about this checkout, either engine or quality.
-
-Offline tests cover independent directories, output checks, deadlines, output limits, budgets, unknown costs and discordance reporting. The harness checks its own and the manifest's hashes around each child run. Unknown or zero prices stop the run. Reports sum every supplied attempt, failures included. A duplicate attempt in a paired cell is reported as ambiguous and never replaced by a passing rerun. CLI-reported USD can use other rates than the catalog and can omit proxy retries and classifier spend, so real billing stays unknown.
 
 ## Engineering task set
 
