@@ -94,7 +94,7 @@ Rules that keep the layers apart:
 
 - ESM `.mjs` with JSDoc types; model a value that can be missing as missing. The format, lint and type rules live in `biome.json` and `tsconfig.json`.
 - A name says what the thing means. A comment says why, not what.
-- No speculative options, flags or compatibility shims. Delete dead code; never comment it out. No `TODO` in place of in-scope work: put deferred ideas in `BACKLOG.md`.
+- No speculative options, flags or compatibility shims. Delete dead code; never comment it out. No `TODO` in place of in-scope work: put deferred work in [`docs/backlog/`](#backlog).
 - An error names the setting, never its value. Never log or show a key.
 
 ## Tests
@@ -124,6 +124,26 @@ Rules that keep the layers apart:
 ## Agent skills
 
 Project skills live in `.agents/skills/<name>`, where Pi and Codex find them; `.claude/skills/<name>` links there for Claude Code. `live-check` drives a real session, and `deliver` takes finished work to a release. A skill holds judgment; its commands live in `scripts/`. Delete a skill that no session uses.
+
+## Backlog
+
+`docs/backlog/<slug>.md` holds one deferred bug or idea. Larger work gets a plan in `docs/plans/`. The slug names the problem, not the file it is in.
+
+```markdown
+---
+worth: yes
+where: lib/redact.mjs:22
+added: 2026-12-14
+---
+# the classifier mask misses names such as `myapikey`
+
+What is wrong or missing, how you know, and what a fix must keep.
+```
+
+- `worth` is `yes` (worth doing, even if blocked), `later` (the body names what would settle it) or `no` (the body says why not, so nobody raises it again).
+- `where` is `path:line`; leave it out when the item has no one place. `added` never changes.
+- Before you add an item, search `docs/backlog/` for the same problem and update that file instead.
+- Delete the file in the commit that ships the work.
 
 ## Pull requests
 
@@ -155,5 +175,5 @@ Each doc has one reader and owns its facts. Update the owner and link to it from
 | [Evaluation](docs/evaluation.md) | What is measured, traces and replay |
 | [Recorded evidence](experiments/mod-router/README.md) | Probe and acceptance results |
 | [Plans](docs/plans) | Open work only. Delete a plan when its work ships |
-| [Backlog](BACKLOG.md) | Small ideas and known minor issues |
+| [Backlog](docs/backlog) | Deferred bugs and ideas, one file each ([format](#backlog)) |
 | [Changelog](CHANGELOG.md) | User-visible changes by version |
