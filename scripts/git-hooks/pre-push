@@ -5,17 +5,6 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 zero=0000000000000000000000000000000000000000
 
-[ -x tools/node_modules/.bin/biome ] || {
-  echo "pre-push: tools/node_modules/.bin/biome missing; run 'npm run setup'" >&2
-  exit 1
-}
-# A checkout with older tools fails on the newer biome.json schema with an unclear error.
-want="$(node -p 'require("./tools/package.json").devDependencies["@biomejs/biome"]')"
-have="$(tools/node_modules/.bin/biome --version | awk '{print $2}')"
-[ "$want" = "$have" ] || {
-  echo "pre-push: tools/ has Biome $have, tools/package.json wants $want; run 'npm run setup'" >&2
-  exit 1
-}
 command -v claude >/dev/null || {
   echo "pre-push: claude missing; install Claude Code" >&2
   exit 1
@@ -41,3 +30,6 @@ npm run verify
 for range in "${ranges[@]}"; do
   gitleaks git --redact --no-banner --log-opts="$range"
 done
+
+# A warning, because a label on the pull request can waive the CHANGELOG rule and the hook cannot see labels.
+npm run --silent pr:check || echo "pre-push: warning only; CI applies these rules to the pull request" >&2
