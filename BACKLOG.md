@@ -34,7 +34,8 @@ Ideas and minor issues that can wait for the next release. Add an item when you 
 - **Local System One.** Try the existing `system-one` adapter with Ollama at `/v1/systemone`. Compare tier, activity, phase, continuation and cold and warm latency with the current chat adapter. Keep the chat path for other models.
 - **Catalog diagnostics.** Compare the effective routes, Auto candidates, fallbacks and subagent models with a local `claude-proxy` catalog snapshot. Report missing IDs, effort conflicts and missing capability evidence separately. Do not change permissions or send prompts.
 - **Operation classification in shadow.** Distinguish operations such as rename, refactor and diagnose from goal, phase and difficulty. Measure whether operation-specific evidence improves selection before changing live routes. Fall back to activity evidence for sparse results.
-- **Paired task evaluation.** Use the [paired benchmark proposal](docs/evaluation.md#paired-benchmark-proposal) to compare fixed strong and economical models, local rules, Table and Auto. Report acceptance, cost per accepted task, time, retries, switches, cache reuse, classifier overhead and manual overrides.
+- **More evidence sources.** Add public benchmarks to the bundled Auto evidence, in this order: [ReviewBench](https://github.com/review-bench/ReviewBench) and [harnesseval](https://github.com/dsifry/harnesseval) for review, [tau2-bench](https://github.com/sierra-research/tau2-bench) as a weak signal for ops and plan. All three were MIT with machine-readable rows on 2026-11-22. They rate an agent with its configuration, not a raw model. Check the license and the model coverage again first.
+- **Paired task evaluation.** Use the [paired benchmark plan](docs/plans/paired-benchmark.md) to compare fixed strong and economical models, local rules, Table and Auto. Report acceptance, cost per accepted task, time, retries, switches, cache reuse, classifier overhead and manual overrides.
 
 ### P2
 

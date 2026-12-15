@@ -1,72 +1,91 @@
 # Configuration
 
-Select a [provider profile](providers.md), then configure the key of the classifier you use. This page describes the selected router file and the project settings that can override it.
+Router works without a settings file. To change a default, write only the keys you want to change. This page lists every key, its default and what overrides it.
 
-## Key and profile settings
+## Files and precedence
 
-| Item                                        | Where it lives                                             | How to change it                                                                                                                                                                    |
-| ------------------------------------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Jev API key                                 | Sensitive plugin option `typesafe_api_key`                 | Run `/plugin configure router`, or use **Set up** or **Credentials → Edit** in the router pane (on the desktop app, VS Code and mobile they show the command to run in a terminal). |
-| Cloudflare API token                        | Sensitive plugin option `cloudflare_api_token`             | The same dialog. Used by Clef 2, Clef Flash and Clef Omni.                                                                                                                            |
-| Cloudflare account ID                       | Plugin option `cloudflare_account_id`                      | The same dialog, or the config menu row. Not a secret.                                                                                                                              |
-| OpenAI API key                              | Sensitive plugin option `openai_api_key`                   | The same dialog. Used by the OpenAI classifier.                                                                                                                                     |
-| Valar API key                               | Sensitive plugin option `valar_api_key`                    | The same dialog. One key with Decisions access serves both Valar classifiers.                                                                                                        |
-| Router settings and classifier              | The selected router file in the active Claude Code profile | Edit the profile file directly; pane changes are separate project overrides.                                                                                                        |
-| Execution provider credentials and API cost | Claude Code                                                | The Mod leaves these to Claude Code.                                                                                                                                                |
+Your settings live in one profile file. The directory is `CLAUDE_CONFIG_DIR` when set, else `~/.claude`.
 
-The active profile directory is `CLAUDE_CONFIG_DIR` when set. Otherwise it is `~/.claude`. The Mod does not need an Anthropic proxy URL, model alias, hint header, daemon, or custom status line.
+| Provider | Profile file | If the file is missing |
+| --- | --- | --- |
+| Anthropic | `router.json` | Built-in defaults run |
+| Any other | `<provider>-router.json` | Routing is unavailable |
 
-The Mod reads each value from its plugin option first. When the option is empty, it reads the environment variable of the same name in upper case, then the one Claude Code exports for the option:
+[Providers](providers.md#select-a-provider) explains how to select one. This page says `router.json` for the selected file.
 
-| Plugin option           | Environment variables                                                 |
-| ----------------------- | --------------------------------------------------------------------- |
-| `typesafe_api_key`      | `TYPESAFE_API_KEY`, `CLAUDE_PLUGIN_OPTION_TYPESAFE_API_KEY`           |
-| `cloudflare_api_token`  | `CLOUDFLARE_API_TOKEN`, `CLAUDE_PLUGIN_OPTION_CLOUDFLARE_API_TOKEN`   |
-| `cloudflare_account_id` | `CLOUDFLARE_ACCOUNT_ID`, `CLAUDE_PLUGIN_OPTION_CLOUDFLARE_ACCOUNT_ID` |
-| `openai_api_key`        | `OPENAI_API_KEY`, `CLAUDE_PLUGIN_OPTION_OPENAI_API_KEY`               |
-| `valar_api_key`         | `VALAR_API_KEY`, `CLAUDE_PLUGIN_OPTION_VALAR_API_KEY`                 |
+A later layer overrides an earlier one:
 
-Export the variables before you start `claude`. Without the key or the account ID of the active classifier, the Mod keeps Claude's current model and reports which value is missing.
+```mermaid
+flowchart TD
+  D["1. Defaults<br/>per provider"] --> P["2. Profile<br/>router.json"]
+  P --> S["3. Shared file<br/>mode only"]
+  S --> L["4. Local file<br/>routing keys"]
+  L --> O["5. Overrides<br/>pane, /router"]
+  O --> M["6. Session<br/>/router mode"]
+  classDef core fill:#ecfdf5,stroke:#059669,color:#064e3b
+  classDef store fill:#fff7ed,stroke:#ea580c,color:#431407
+  classDef ext fill:#eef2ff,stroke:#6366f1,color:#1e1b4b
+  class D,P core
+  class S,L ext
+  class O,M store
+```
 
-Project and local settings cannot set `HOME`, `CLAUDE_CONFIG_DIR`, or `CLAUDE_ROUTER_PROVIDER` for this Mod. Those overrides make the router unavailable for the session, so a project cannot redirect the router to another profile's key or configuration.
+Layers 3 to 5 are [project settings](#project-routing-settings). Layer 6 changes only `mode`, and `/router mode default` clears it. A [pin or prompt keyword](user-guide.md#change-routing) changes one turn, not a setting.
 
-## Provider profiles
+How a file merges:
 
-Set `CLAUDE_ROUTER_PROVIDER` to select `<provider>-router.json` in the active Claude Code profile.
-Unset, empty, or `anthropic` selects `router.json`.
-See [Providers](providers.md) for selection examples, built-in defaults and complete custom profiles.
+- An object merges key by key. A number, string or list replaces the default.
+- `models.<alias>.capability` is the exception: your map replaces the whole default map.
+- A key you leave out keeps the value of the layer below.
 
-The same schema applies to every router file. This reference uses `router.json` as shorthand for the selected file.
-A non-Anthropic file must exist and validate. It never falls back to `router.json` or inherits settings from it.
+To apply an edit, run `/reload-plugins` or start a new session.
+
+**If the file is invalid,** routing is unavailable and Claude Code's model runs. An unknown key or one bad value is enough. To find the bad setting in `router.json`, run this from the plugin directory or a checkout:
+
+```sh
+node scripts/migrate-config.mjs ~/.claude/router.json
+```
+
+It prints the setting's path and never its value, such as `fallbacks.opus[0] is not in models`. It checks against the Anthropic defaults, so do not use it on another provider's file. It rewrites a file only to [convert an old layout](#convert-an-older-file).
+
+Project and local Claude Code settings cannot set `HOME`, `CLAUDE_CONFIG_DIR` or `CLAUDE_ROUTER_PROVIDER`. If one does, routing is unavailable. This stops a repository from redirecting Router to another profile.
+
+### All keys
+
+| Key | Values | Default | Section |
+| --- | --- | --- | --- |
+| `routingEngine` | `table`, `shadow`, `auto` | `table` | [Routing engine](#routing-engine) |
+| `autoTuning` | 3 keys | See section | [Auto presets](#auto-presets) |
+| `mode` | `cost`, `balanced`, `quality` | `balanced` | [Policy and modes](#policy-and-modes) |
+| `modes` | `cost` and `quality` policy | See section | [Policy and modes](#policy-and-modes) |
+| `policy` | 16 keys | See section | [Policy and modes](#policy-and-modes) |
+| `baselineTier` | `micro`, `low`, `medium`, `high` | `low` | [Built-in defaults](#built-in-defaults) |
+| `routes` | One route per tier | See section | [Built-in defaults](#built-in-defaults) |
+| `activityRouting` | `on`, `off` | `on` | [Activity routing](#activity-routing) |
+| `activities` | Route overrides | 5 activities | [Activity routing](#activity-routing) |
+| `models` | One entry per alias | 4 Claude models | [Models and prices](#models-and-prices) |
+| `cache` | 5 keys | `explicit` mode | [Cache behavior](#cache-behavior) |
+| `classifier` | An id in `classifiers` | `jev` | [Classifiers](#classifiers) |
+| `classifiers` | One entry per id | 8 entries | [Classifiers](#classifiers) |
+| `context` | 3 keys | See section | [Classifiers](#classifiers) |
+| `subagentRouting` | `on`, `off` | `on` | [Subagent routing](#subagent-routing) |
+| `subagents` | 5 keys | See section | [Subagent routing](#subagent-routing) |
+| `fallbacks` | One list per alias | `{}` | [Accounts and fallback chains](#accounts-and-fallback-chains) |
+| `accounts` | One entry per account | `{}` | [Accounts and fallback chains](#accounts-and-fallback-chains) |
+
+Defaults on this page are the Anthropic profile. Another provider replaces `models`, `routes`, `activities`, `subagents` and `cache` ([provider defaults](providers.md#built-in-defaults)). A provider without a preset also starts with `subagentRouting` off.
 
 ## Project routing settings
 
-Router resolves routing settings from lowest to highest priority:
+A project can change routing without touching your profile. It cannot add models or classifiers, change an endpoint or name a credential.
 
-1. **Provider defaults**, then the active profile's **`router.json`** (Anthropic) or **`<provider>-router.json`**.
-2. **Shared mode** in the launch directory's **`.claude/router.json`**. This file accepts only `mode`.
-3. **Hand-edited project settings** in **`.claude/router.local.json`** (Anthropic) or
-   **`.claude/<provider>-router.local.json`**. Add the file to `.gitignore` if it should stay private. The file applies
-   to every active profile of that provider in this workspace; choose model and classifier deadline keys that exist
-   in each profile that uses it.
-4. **Stored project overrides** saved from the pane or `/router engine` and `/router activities`. These belong to
-   the canonical Claude Code launch directory **and** the canonical active profile directory and provider. They are
-   not shared with other profiles, checkouts or launch subdirectories, and are not committed with the project.
-5. **Session mode**, set by `/router mode <mode>` until cleared with `/router mode default`. It overrides only `mode`.
+| Source | Accepts | Scope |
+| --- | --- | --- |
+| `.claude/router.json` | `mode` only | Everyone who uses the repository |
+| `.claude/router.local.json` (Anthropic) or `.claude/<provider>-router.local.json` | The keys below | Every profile of that provider in this directory |
+| Stored overrides from the pane, `/router engine` and `/router activities` | The same keys and `classifier` | This directory, profile and provider |
 
-The launch directory is not necessarily the Git root. An alias of the same launch directory uses the same scope when
-Claude Code resolves it to the same canonical path. There is no project scope when launched in the active profile or
-home directory (including aliases), when the project's `.claude` resolves to the profile, or when the scope cannot
-be verified. Router checks that the `.claude` directory and the project JSON files under it are regular and not links.
-These checks are best effort: the host checks and reads by path separately, so it cannot guarantee that a path
-was not replaced between those calls. The Mod never writes any of these JSON files. Edit them by hand and run
-`/reload-plugins` to apply changes. An unreadable or invalid optional source is ignored with a warning; the other levels still apply.
-
-The local file accepts `mode`, `routingEngine`, `activityRouting`, `baselineTier`, `routes`, `activities`, `policy`,
-`modes.<mode>.policy`, and `classifiers.<known-id>.timeoutMs`. It cannot add models or classifiers, change a provider,
-choose the active classifier, or change endpoints, protocols or credential bindings. The pane can select an existing
-classifier from the trusted profile catalogue; its Classifier tab shows where it sends prompts. No key is stored in the
-project overrides.
+The local file accepts `mode`, `routingEngine`, `activityRouting`, `baselineTier`, `routes`, `activities`, `policy`, `modes.<mode>.policy` and `classifiers.<id>.timeoutMs`:
 
 ```json
 {
@@ -77,24 +96,105 @@ project overrides.
 }
 ```
 
-A missing field inherits from the next lower layer. Explicit values, even when equal to built-in defaults, override
-lower layers. A project activity cell of `null` explicitly uses the tier's route, without freezing its current model
-or effort. `effort: null` instead leaves the effort to the session. See [Save and undo changes](user-guide.md#save-and-undo-changes)
-for clearing stored overrides and recovering from a store failure.
+- An activity cell of `null` uses the tier's route, even when that route changes later. Only project settings accept it.
+- `timeoutMs` can be at most 5000 here. A repository cannot make each turn wait longer.
+- Router never writes these files. Add the local file to `.gitignore` to keep it private.
+- If a file is invalid, Router ignores it, warns, and applies the other layers.
+- When a local file applies, a toast names its keys, such as `Project .claude/router.local.json changes routes, classifiers: /router to review`.
 
-In the local file, `timeoutMs` may be at most 5000, the largest deadline the pane offers: a cloned repository cannot
-make each turn wait longer. A higher value makes Router ignore the whole file and warn with the setting's name. The
-limit does not apply to your own `router.json`.
+**Which directory counts.** It is the directory where you start Claude Code, not the Git root. Your home and profile directories have no project settings. `.claude` and the files in it must be regular, not symlinks. The link check is best effort.
 
-When the local file applies, an interactive session shows one toast per session start, for example
-`Project .claude/router.local.json changes routes, classifiers: /router to review`. It names the top-level settings the
-file sets, never their values. The shared `.claude/router.json` raises no toast: it can only choose a mode among your
-own routes and policies.
+To save, undo or clear stored overrides, see [Edit routes and policy](user-guide.md#edit-routes-and-policy).
 
-## Model capability declarations
+## Built-in defaults
 
-`models.<alias>.capability` is an optional map of supported efforts to adequacy levels: 0 (micro),
-1 (low), 2 (medium), or 3 (high), with half-steps allowed. For example:
+A **route** is a model alias and an effort. Each tier has one:
+
+| Tier | `model` | `effort` |
+| --- | --- | --- |
+| `micro` | `haiku` | `medium` |
+| `low` | `haiku` | `high` |
+| `medium` | `opus` | `medium` |
+| `high` | `opus` | `xhigh` |
+
+`baselineTier` (`low`) is the tier a session starts from when no route runs its model. [Why these defaults](routing.md#why-these-defaults) gives the reasons.
+
+| Key | Effect |
+| --- | --- |
+| `routes.<tier>.model` | An alias in `models` |
+| `routes.<tier>.effort` | `low`, `medium`, `high`, `xhigh`, `max`, or `null` for the session's effort |
+
+If you leave out `effort`, the tier's default effort stays. An effort the model does not support moves down to the nearest one it does, else to its lowest. In a non-Anthropic profile, an unsupported effort makes the file invalid.
+
+This runs `low` on Sonnet at the session's effort:
+
+```json
+{ "routes": { "low": { "model": "sonnet", "effort": null } } }
+```
+
+No default route runs Claude Fable 5.2. Its input and output prices are twice those of Opus 5.5. It [requires 30-day data retention](https://platform.claude.com/docs/en/models/fable-5-2/overview). To use it for the hardest work:
+
+```json
+{ "routes": { "high": { "model": "fable", "effort": "high" } } }
+```
+
+## Models and prices
+
+Each `models` entry describes one model. Routes refer to it by alias.
+
+| Key | Required | Effect |
+| --- | --- | --- |
+| `id` | Yes | The model ID Claude Code requests |
+| `input`, `cacheRead` | Yes | USD per million tokens |
+| `output` | No | USD per million tokens. Without it, replies have no cost estimate |
+| `contextWindow` | Yes | Tokens. Router uses a model up to 80% of its window |
+| `billing` | Yes | `plan` or `credits` |
+| `efforts` | Yes | Levels the model accepts. `[]` sends no effort |
+| `strength` | No | Rank used to compare two models. Higher is stronger |
+| `capability` | No | Rating per effort, for `auto` and `shadow` |
+| `autoUse` | No | Limits the model in `auto` ([below](#limit-a-model-in-auto)) |
+| `imageInput` | No | `false` skips the model when the turn has images |
+| `longContext` | No | `{ above, multiplier }`: all rates rise when the prompt is over `above` tokens |
+| `offPeak` | No | `{ multiplier, peakDays, peakHoursUtc }`: all rates change outside peak hours |
+| `account` | No | Quota account ([below](#accounts-and-fallback-chains)) |
+| `requiresOwnHistory` | No | `true` if the model reads only its own history ([below](#accounts-and-fallback-chains)) |
+
+A new alias needs every required key. For a built-in alias, write only what changes:
+
+```json
+{ "models": { "opus": { "contextWindow": 500000 } } }
+```
+
+- `billing: "credits"` turns on the cold-write cap `policy.cashCapUsd`. It does not change a price. Router trusts this value and cannot check your invoice.
+- Without `strength`, Router cannot order the model against another one. A price never sets the order.
+- If you change `id`, the alias loses its inherited `strength` and `capability`. It keeps its prices and `longContext`. Set new prices, and `"longContext": null` to remove the surcharge.
+- `peakDays` lists UTC weekdays, 0 (Sunday) to 6. `peakHoursUtc` lists `[from, to)` hour pairs.
+
+### Built-in prices
+
+USD per million tokens, from [`lib/prices.mjs`](../lib/prices.mjs). They feed estimates. They are not a bill.
+
+| Model | Input | Output | Cache read | `strength` |
+| --- | ---: | ---: | ---: | ---: |
+| Claude Fable 5.2 (`fable`) | 8 | 40 | 0.2 | 4 |
+| Claude Opus 5.5 (`opus`) | 4 | 20 | 0.2 | 3 |
+| Claude Sonnet 5.5 (`sonnet`) | 2 | 10 | 0.1 | 2 |
+| Claude Haiku 5.5 (`haiku`) | 0.1 | 0.5 | 0.01 | 1 |
+| DeepSeek Flash | 0.3 | 1.2 | 0.006 | 1 |
+| GLM-5.4 | 1.4 | 4.4 | 0.26 | 2 |
+| GLM-5.3-Flash | 0.15 | 0.5 | 0.03 | 1 |
+| Kimi K3.1 Pro | 2 | 10 | 0.2 | 1 |
+| MiniMax M4 | 0.8 | 3.1 | 0.05 | 1 |
+| MiMo V2.6 Pro | 0.435 | 0.87 | 0.0036 | 2 |
+| MiMo V2.6 Flash | 0.14 | 0.28 | 0.0028 | 1 |
+
+- **Haiku 5.5** costs five times each rate when the prompt is over 100,000 tokens. Input, cache reads and cache writes all count.
+- **DeepSeek Flash** shows peak rates: Monday to Friday, 01:00–04:00 and 06:00–10:00 UTC. Other hours cost half. Router does not know Chinese public holidays and prices them as normal days.
+- Claude models have `billing: "plan"`, all five efforts and a 1,000,000-token window. The others have `billing: "credits"`. Their windows are 1,000,000 tokens, or 1,048,576 for Kimi. [Model IDs](providers.md#model-ids) lists their efforts.
+
+### Capability
+
+`capability` rates a model at each effort. `auto` and `shadow` use it. `table` does not. A level is 0 (`micro`), 1 (`low`), 2 (`medium`) or 3 (`high`), in half steps. An effort maps to one level, or to a level per activity:
 
 ```json
 {
@@ -106,160 +206,91 @@ own routes and policies.
 }
 ```
 
-Each effort maps to a number or to an activity map `{ default, code, debug, explore, plan, review, ops, docs }`; an
-activity the map omits uses `default`. These example values illustrate the shape, not measured model performance.
-Anthropic has user-derived built-in policy seeds; see [Providers](providers.md#capability-evidence). Users may
-replace or clear them. Missing maps and entries are unknown, not 0. For a model with `efforts: []`, use only
-`"default"` for its no-effort candidate. Other keys, unsupported efforts, non-numbers and leaf values outside 0–3
-or between half-steps are invalid.
+The numbers show the shape. They are not ratings.
 
-A user-supplied map replaces the preset map in full; `{}` clears it. Replacing a model ID clears inherited
-capability, even if the same alias is kept; the `[1m]` context hint alone does not change identity. Changing
-`efforts` prunes unsupported inherited entries; unsupported explicitly supplied entries are rejected. Capability
-is separate from `strength`, which still controls the current table routing. The pane warns under `auto` and `shadow`
-about [routed cells with no capability](providers.md#unrated-routes). Capability declarations affect `auto` and `shadow`; the default `table` uses strength. Built-in declarations and their evidence limits are listed in [Providers](providers.md#capability-evidence). To fill unknown entries from public benchmark data, including a private Artificial Analysis overlay, see [Model evidence](evidence.md).
+- `default` covers the activities you leave out. An effort you leave out is unknown, not 0.
+- Your map replaces all other ratings for that model, so list every effort you want rated. `{}` clears them.
+- For a model with `efforts: []`, use the single key `default`.
+- A rating for an effort the model does not list makes the file invalid.
 
-### Provider prices
-
-All non-Anthropic built-in model windows are at least 1M tokens.
-Every built-in price, Claude and provider, comes from [`lib/prices.mjs`](../lib/prices.mjs), which lists the official price page and last check date for each vendor. See [Keep prices current](#keep-prices-current).
-
-| Model              | Input / output / cached input, USD per million tokens |
-| ------------------ | ----------------------------------------------------- |
-| DeepSeek Flash     | 0.30 / 1.20 / 0.006                                   |
-| GLM-5.3-Flash      | 0.15 / 0.50 / 0.03                                    |
-| GLM-5.4            | 1.40 / 4.40 / 0.26                                    |
-| MiniMax-M4         | 0.80 / 3.10 / 0.05                                    |
-| MiMo-V2.6-Flash    | 0.14 / 0.28 / 0.0028                                  |
-| MiMo-V2.6-Pro      | 0.435 / 0.87 / 0.0036                                 |
-| Kimi-K3.1-Pro      | 2.00 / 10.00 / 0.20                                   |
-
-These are estimate inputs, not an invoice; z.ai plan quota uses its own multipliers. DeepSeek Flash lists its peak rates: 01:00–04:00 and 06:00–10:00 UTC, Monday to Friday. At every other hour it bills half, and the router prices each reply and each routing estimate at the rate of its time. DeepSeek also bills Chinese public holidays at off-peak rates, which the router does not know, so a holiday is priced at peak, the higher bound.
+[Where a capability comes from](evidence.md#where-a-capability-comes-from) covers the built-in ratings, and [Unrated routes](evidence.md#unrated-routes) the pane's warning.
 
 ### Keep prices current
 
-A weekly GitHub Actions job (`.github/workflows/prices.yml`) runs `npm run prices:check`. It reads the Anthropic, DeepSeek, Kimi, MiniMax and z.ai price pages, compares them with `lib/prices.mjs`, and opens a pull request when a price, a long-context tier or DeepSeek's peak hours change. A page it cannot read opens a "Price check failed" issue. The MiMo page needs a browser, so the job lists it for a person to check. The pull request needs the repository setting **Allow GitHub Actions to create and approve pull requests**, and CI starts on it once a maintainer closes and reopens it. Run the check yourself with `npm run prices:check`; add `-- --write` to rewrite `lib/prices.mjs`. Prices in `router.json` always override the built-in ones.
-All non-Anthropic built-in presets use `billing: "credits"`.
-For an included-plan model, set `billing: "plan"` to disable the cold-input cash cap.
-`billing` does not change a price: the pane prices plan and credits models at configured API rates (list/custom), labels every total `API estimate` with `≈`, and identifies the mixed credits subtotal as an estimate, not an invoice; see [how dollars are paid](user-guide.md#how-dollars-are-paid).
-A provider name or URL does not establish its billing product.
+`npm run prices:check` compares `lib/prices.mjs` with the vendors' price pages. Add `-- --write` to update the file. A weekly GitHub Actions job runs the check and proposes changes as a pull request. The MiMo page needs a browser, so a person checks it. Prices in your `router.json` always win.
 
-### Provider cache behavior
+## Cache behavior
 
-`cache.mode` controls the router's cost estimates, not the provider's server cache.
+`cache` controls cost estimates only. It does not change the provider's cache.
 
-| Mode        | Use                                                    | Estimate                                                 |
-| ----------- | ------------------------------------------------------ | -------------------------------------------------------- |
-| `explicit`  | Anthropic default                                      | Configured write multipliers and TTLs                    |
-| `automatic` | All other built-in profiles and custom-profile default | Reported hit/miss input rates, no separate write premium |
-| `disabled`  | No cache discount to model                             | All input at the uncached rate, never marked warm        |
+| Key | Claude default | Other providers | Effect |
+| --- | --- | --- | --- |
+| `mode` | `explicit` | `automatic` | How Router prices cached input |
+| `effortScope` | `auto` | `unknown` | Whether efforts share one cache |
+| `writeMultiplier` | `5m`: 1.25, `1h`: 2 | `{}` | Cache write price, times `input` |
+| `ttlMs` | `5m`: 300000, `1h`: 3600000 | `{}` | Cache lifetime |
+| `warmMarginMs` | 30000 | 0 | Safety margin before the 5-minute lifetime ends |
 
-Automatic-cache bounds allow a future hit or a full miss, including after an observed miss.
-The router does not assume a five-minute or one-hour lifetime. Payback is unknown.
-Same-model effort changes retain votes, dwell and the cold-input cap.
-They skip fixed-token payback because it cannot value changes in generated thinking tokens.
+| `mode` | Estimate | Use it for |
+| --- | --- | --- |
+| `explicit` | Write multipliers and lifetimes. Needs `5m` and `1h` in both maps | Claude |
+| `automatic` | A range from full hit to full miss, no write charge | Providers that cache on their own |
+| `disabled` | All input at the `input` price | No cache discount |
 
-`cache.effortScope` accepts these values:
+| `effortScope` | Meaning |
+| --- | --- |
+| `auto` | Claude 5.5 models, Fable 5.1 and Fable 5.2 share one cache across efforts. Others do not |
+| `shared` | All efforts of a model share one cache |
+| `separate` | Each effort has its own cache |
+| `unknown` | Router tracks efforts apart and does not claim the provider splits them |
 
-| Value      | Meaning                                                                        |
-| ---------- | ------------------------------------------------------------------------------ |
-| `auto`     | Existing Claude cache detection                                                |
-| `shared`   | One cache identity across efforts                                              |
-| `separate` | One cache identity per effort                                                  |
-| `unknown`  | Keep observations separate without claiming that the provider separates caches |
+With `auto`, every effort has its own cache on Amazon Bedrock, Google Cloud and Microsoft Foundry. The same applies with a custom `ANTHROPIC_BASE_URL` or `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`. Router cannot detect a HIPAA configuration.
 
-Automatic-cache presets use `unknown`. Set `shared` only when the provider contract establishes sharing.
-An unknown cache state is not proof of a miss.
+With the Claude defaults, Router treats a cache as warm for 270 seconds after its last use. Later, it counts as unknown. Set `shared` only if the provider documents it:
 
-[DeepSeek caching](https://api-docs.deepseek.com/guides/kv_cache) is automatic and best-effort. Its Anthropic endpoint ignores explicit cache controls.
-[z.ai caching](https://docs.z.ai/guides/capabilities/cache.md) has no verified model-specific TTL.
-MiniMax and MiMo expose automatic prefix caching; no retention guarantee is assumed here.
-Kimi's default five-minute cache fills cost the ordinary input rate; the preset does not select top-level one-hour
-cache control, whose writes cost twice as much. Its observed default fills/reads are priced, but TTL is not used
-to promise future hits. A custom client that selects one-hour Kimi caching must configure its write premium.
-MiMo's currently free cache-write promotion is not treated as free cold input.
-Claude Code's `DISABLE_PROMPT_CACHING` does not establish whether an automatic server cache is disabled.
+```json
+{ "cache": { "effortScope": "shared" } }
+```
 
-Known observed usage is retained in Usage even when savings cannot be compared.
-For automatic caches, routing-versus-your-model comparisons require an identical observed route.
-Otherwise the band and pane show observed spend, replies, tokens and activity costs, and no saving.
-The band's second row says `not compared`, or how many replies are not, such as `3 of 20 not compared`.
-A period with any uncompared reply shows no saving. In the Usage breakdown, a row without full comparison coverage shows
-`—` under `vs unrouted`, and its opened row says `comparison unavailable`.
-The router never substitutes zero savings or invents another route's cache hit rate.
-Models with `efforts: []`, including MiMo, ignore session effort in the comparison identity.
-Missing counters remain unknown. See [provider acceptance checks](evaluation.md#provider-profiles).
+[Cache and cost](architecture.md#cache-and-cost) has the estimate rules.
 
 ## Routing engine
 
-Set `routingEngine` in the selected profile file (`router.json` or `<provider>-router.json`); the default is `table`.
-For example, set `{"routingEngine":"shadow"}` or `{"routingEngine":"auto"}`; omit the key to use `table`.
-Set it in this file, or with `/router engine table|shadow|auto`, which saves a project override with Undo.
+`routingEngine` selects what chooses the route. [Engines](routing.md#engines) compares them.
 
-- **`table` (default):** the deterministic tier-by-activity routes are used. Routing modes transform those routes before the table policy. Main-route changes also respect `requiresOwnHistory`; if a switch would cross that boundary, the compatible running route is kept or normal no-route handling applies.
-- **`shadow`:** the table still sends every request. The automatic engine records one-step proposals against the real incumbent and cache, without keeping a separate route history or asking the classifier again. The Now pane notes a proposal that differs from the route that ran, with its next-turn estimate. `/router decisions` shows demand, target, capability (or unknown), outcome, a next-turn estimate and, when recorded, the route auto would serve past its move gates with the reason ([shadow rows](auto-engine.md#shadow-rows)). While shadow is enabled, the main-turn hook also records bounded replay traces. Export with `/router trace export`; for the work profile (`CLAUDE_CONFIG_DIR=~/.claude-team`) the file is `~/.claude-team/router-traces.json`. Retain all incremental export and rollover files. From a source checkout, run `node scripts/replay-traces.mjs ~/.claude-team/router-traces.json`, adding every rollover file as another argument. The export lives beside the selected profile config; the replay CLI is not included in the npm package. Replay checks table fidelity first; evaluation and exposure gates remain unestablished. See [evaluation](evaluation.md#replay-trace-recorder).
-- **`auto`:** the stateful engine selects each main-turn model and effort from the configured catalog using classifier demand, [Auto presets](#auto-presets), and hard/cache constraints. It does not use route tables or mode policy patches. Tier pins set exact demand for one turn, without a mode margin, and still obey hard constraints. A first routed decision can move from a known below-requirement native model to a declared qualifying candidate under the normal switch-tax and cash gates; failures can escalate to stronger eligible candidates. Demand, votes, holds and routed demand persist across turns. If no eligible candidate fits, the native request is kept with reason `no-route-native` unless Auto excludes the native model, in which case the step stops without sending a request; after an observed provider fallback, the rest of that turn stays native, and the next turn can re-enter an eligible route. A model whose turn ended on an API error, or every model of an account with a used-up quota, is held out of its candidates, so the next turn routes around it ([When a model fails](user-guide.md#when-a-model-fails)); the replacement comes from the catalog rather than the `fallbacks` chains, and when the hold ends the ordinary demand, switch-tax and cache gates decide whether the route moves back. A subagent spawn whose routed model is held keeps Claude Code's own model. Main-route candidates also obey native history compatibility: a model marked `requiresOwnHistory` can run only when it is the same physical model as the session's native model. If no compatible eligible route remains, Auto does not invent a substitute or retry a held model; it uses normal no-route handling. This is a strict history boundary, not a preference.
+| Value | Uses |
+| --- | --- |
+| `table` | `routes`, `activities`, `policy` and `modes` |
+| `shadow` | The same as `table`, and records what `auto` would do |
+| `auto` | `models`, `policy`, `mode` and `autoTuning`. It ignores `routes`, `activities` and `modes` |
+
+To switch one project, run `/router engine auto`. To switch every project, set the key in the profile. `auto` still needs valid `routes`, so you can switch back.
 
 ### Auto presets
 
-For this project, run `/router engine auto` once, then `/router mode cost`, `/router mode balanced` or
-`/router mode quality` for the session. Check the engine and mode in `/router`. To go back to table routes
-while keeping Auto comparisons, run `/router engine shadow`.
+With `auto`, the classifier's tier becomes a **demand** from 0 to 3. `mode` selects how Auto meets it:
 
-For all projects using this profile, set `"routingEngine": "auto"`. Project overrides still win.
-You don't need to edit the tier table. Custom profiles still need valid routes for switching back to table.
-Check each model's `billing`: Auto trusts `plan` and `credits`; it cannot check your invoice.
-
-| Mode | Default requirement | Preference among qualifying routes |
-| --- | --- | --- |
-| `cost` | Demand minus 0.5 | Prefer the plan. If only credits qualify, choose by estimated cost. |
-| `balanced` | Demand as classified | Prefer the plan. At demand 2 or above, prefer credits if they beat the best qualifying plan by at least 1 capability point. Plan pressure is a separate reason to use credits. |
-| `quality` | Demand plus 0.5 | At demand 2 or above, seek another 0.5 point when available. Prefer plan routes within that group. |
-
-Requirements stay within 0–3. Auto checks availability, holds, context, images, allowed efforts and
-the cold-write cap first. It ranks the preferred group by the upper cost estimate. If nothing qualifies,
-the existing [fallback rules](auto-engine.md) apply. A target is not a promise to switch: see
-`/router decisions`. Tier pins skip the preferences for one turn, not the hard limits.
-
-**Balanced below-demand plan alternative.** If ordinary selection lands on a non-incumbent credit candidate in the strongest declared-below-demand pool (including a shortfall labelled `cash-capped`), Auto may choose an eligible plan candidate instead when its upper cost estimate is no higher and its declared capability is at least as high for every activity. Both candidates need known capability in every activity; unknown is not zero. This preserves the below-demand result: it does not claim the plan meets the classifier's requirement or guarantee a lower bill. It does not apply to pins, keywords, recovery/escalation, headroom or attributable plan pressure. The ordinary move gates still decide whether the target becomes the route. `plan-equivalent` is the target reason, not a move or band reason. `/router decisions` keeps it separate from the actual move reason; for example, `cash-capped (plan-equivalent); move forced`. The target reason explains the selected fallback, while the move reason says whether the route moved and why.
-
-**When balanced can spend credits.** If an unexpired Claude 5-hour or 7-day window reports at least 85% used
-and both payment types qualify, balanced prefers credits. Router shows a notice once per session when it
-uses credits under that preference. This requires every plan model to have a `claude-` ID and use the default
-Claude plan account. Missing readings, a missing reset, a Codex plan or multiple plan accounts do not trigger
-it. Use `cost` to keep preferring the plan. None of these modes is a spending limit.
-
-**Optional tuning.** These are the defaults when you select Auto. Add only the fields you want to change
-to the profile, not to a project file. Update Router first: older versions reject unknown settings.
-
-```json
-{
-  "routingEngine": "auto",
-  "mode": "balanced",
-  "autoTuning": {
-    "costDiscount": 0.5,
-    "balancedCreditGap": 1,
-    "qualityHeadroom": 0.5
-  }
-}
-```
-
-- `costDiscount`: 0, 0.5 or 1. Set 0 to require full demand even in cost mode.
-- `balancedCreditGap`: 0.5, 1 or 1.5. Set 0.5 to accept a smaller gain. At 1.5 a gain alone cannot
-  justify credits on this scale; plan pressure or lack of an adequate plan can still do so.
-- `qualityHeadroom`: 0 or 0.5. Set 0 to keep the quality requirement without seeking extra capability.
-
-### Tune by symptom
-
-Use `/router decisions` to see the demand, target, outcome and reason before changing a value. Change one setting at a time, then compare later decisions; the estimates are not bills or quality scores.
-
-| Symptom | Inspect | Change | Trade-off |
+| | `cost` | `balanced` | `quality` |
 | --- | --- | --- | --- |
-| Cost mode repeatedly targets a route below the classified demand | Decision demand and target; verify capability entries are known | Set `costDiscount` to `0` | Requires full demand in cost mode; if no route meets it, the strongest declared fallback or an unknown candidate can still be selected. This can mean a higher-cost target or a below-demand fallback; this setting alone does not empty the eligible pool. |
-| A `meets-demand` Balanced decision chooses credits for a small capability edge over a plan route | Decision outcome, billing and capability of both candidates; check whether plan pressure is shown | Raise `balancedCreditGap` from `1` to `1.5` | A bigger capability advantage is needed for the credits preference. Plan pressure or no adequate plan can still lead to credits; this is not a spending cap. A below-demand plan alternative has separate criteria above. |
-| Quality mode does not seek extra capability | Check that the current `qualityHeadroom` is `0`, and that capability data distinguishes the candidates | Set it to `0.5` | Seeks extra declared capability when available; it may select a more expensive route. This is already the default. |
+| Required capability | Demand minus 0.5 | Demand | Demand plus 0.5 |
+| Plan and credits both qualify | Plan | Plan, with two exceptions | Plan |
+| Seeks more than required | No | No | Another 0.5, at demand 2 or above |
+| Final choice | Lowest estimate | Lowest estimate | Lowest estimate |
 
-For example, if a `meets-demand` Balanced decision picks a credits route over an eligible plan route on only a 1-point capability edge, and there is no plan-pressure reason, try this profile override:
+`balanced` prefers credits in two cases:
+
+1. Demand is 2 or above, and a credits route beats the best plan route by 1 capability point.
+2. The Claude plan is at least 85% used in its 5-hour or 7-day window. Every `plan` model must be a `claude-` model on the default account. A toast tells you when this happens.
+
+No mode is a spending limit. Requirements stay within 0 to 3. A tier pin sets the exact demand for one turn and skips the preferences, not the hard limits. If no route qualifies, Auto uses [the strongest rated route](auto-engine.md#demand-target-and-move).
+
+`autoTuning` changes these numbers. It works only in the profile file:
+
+| Key | Values | Default | Effect |
+| --- | --- | --- | --- |
+| `costDiscount` | 0, 0.5, 1 | 0.5 | How far below demand `cost` can go |
+| `balancedCreditGap` | 0.5, 1, 1.5 | 1 | The gain that justifies credits. At 1.5, gain alone never does |
+| `qualityHeadroom` | 0, 0.5 | 0.5 | Extra capability `quality` seeks |
 
 ```json
 {
@@ -269,167 +300,161 @@ For example, if a `meets-demand` Balanced decision picks a credits route over an
 }
 ```
 
-This example adjusts a preference, not eligibility or an invoice limit. Confirm the actual `billing` declarations and capability evidence first. The complete [Auto presets](#auto-presets) section explains defaults and valid values.
+### Limit a model in Auto
 
-Auto asks the active classifier for demand. Configure its credential if needed; local Ollama needs no key.
-Without advice Auto can still apply startup preferences at baseline demand.
+`autoUse` limits a model per mode. Leave a mode out for normal use.
 
-Auto ranks models using per-effort capabilities from your profile's `models.<alias>.capability` maps, built-in seeds, or benchmark evidence. Without any of these, auto cannot identify a known adequate target; unknown is not zero or proof of adequacy. Built-in Haiku declares `medium: 0` and `high: 1`; Opus declares `medium: 2` and `xhigh: 3`. These are policy seeds, not measured quality. For Codex models, see [bundled and local evidence coverage](evidence.md#codex-model-coverage). Capability maps replace inherited maps atomically; changing a model ID clears stale inherited capabilities. See [capability evidence](providers.md#capability-evidence).
+| Value | Effect |
+| --- | --- |
+| `never` | Auto does not use the model, even for a pin |
+| `recovery` | Auto uses it only after repeated tool errors, until that hold ends |
 
-To restrict a model in auto, add `"autoUse": {"cost": "never", "balanced": "recovery"}` to its model entry. Omit a mode for normal eligibility. `never` excludes the physical model, even when it is already running or a tier is pinned. `recovery` makes it eligible on a failure escalation and during the resulting hold, not simply because the prompt is difficult. A tier pin or keyword does not activate or extend recovery eligibility. Other eligibility rules still apply. On an intercepted auto main step, if the native request is also excluded and there is no alternative, the router stops that step instead of sending the excluded model. This is not a provider access control: it does not restrict manual sessions, subagents or a provider substitution after dispatch.
+```json
+{ "models": { "opus": { "autoUse": { "cost": "never", "balanced": "recovery" } } } }
+```
 
-Auto decision rows show demand, target, outcome and move reasons such as `startup`, `upgrade`, `escalation`, `same-route`, `reentry` and `no-route-native`.
+The limit applies to every alias of the same model. If it also excludes the session's model and no other route fits, the turn stops with `No eligible model: this routing mode excludes the requested model.` It does not limit subagents or turns with routing off.
 
-`/router on` turns routing on for the session; `/router off` turns it off. `/router engine table|shadow|auto` selects the engine and saves a project override with Undo; `/router mode cost|balanced|quality` selects the mode, and `/router pin <tier>` pins one turn. The pane header carries the same engine choice beside on/off when the line has room for it, and the band shows the engine as a chip only when it is not the `table` default. Evaluation and default cutover remain pending; see [evaluation](evaluation.md). Engine values are case-sensitive.
+### Tune by symptom
 
-## Built-in defaults
+Run `/router decisions` first to see the reason. Change one value at a time. The defaults are not tuned on outcomes.
 
-The default baseline is tier `low`. Each route refers to an alias in `models`.
+With `auto`:
 
-| Tier     | Model alias | Model ID           | Effort   |
-| -------- | ----------- | ------------------ | -------- |
-| `micro`  | `haiku`     | `claude-haiku-5-5` | `medium` |
-| `low`    | `haiku`     | `claude-haiku-5-5` | `high`   |
-| `medium` | `opus`      | `claude-opus-5-5`  | `medium` |
-| `high`   | `opus`      | `claude-opus-5-5`  | `xhigh`  |
+| Symptom | Change | Risk |
+| --- | --- | --- |
+| `cost` picks routes below the demand | `costDiscount` to 0 | Higher cost |
+| `balanced` uses credits for a small gain (`credit-gap`) | `balancedCreditGap` to 1.5 | Weaker routes on hard work. Plan pressure can still use credits |
+| `quality` costs too much | `qualityHeadroom` to 0 | Less capability on hard work |
+| A model runs that you want to save | `autoUse` | Fewer candidates, or a stopped turn |
 
-Every default route names its effort, so no default tier keeps the effort Claude Code sends. The ladder follows Anthropic's published charts. On the OSWorld 2.1 effort chart, Haiku 5.5 at `high` scored above Sonnet 5.5 at `low`, and Haiku at `xhigh` near Sonnet at `medium`, for a fraction of the cost per attempt; OSWorld measures computer use, not coding. On Terminal-Bench 4.0, FrontierCode v1.1, and CursorBench 4.0, Opus 5.5 at `medium` matched or beat Sonnet 5.5 at `xhigh` at 25 to 50% lower cost per task (chart data on anthropic.com/claude-sonnet-5-5). These are routing defaults, not a claim of equal model quality.
+With any engine:
 
-`micro` and `low` share a model, so a step between them changes only the effort, as does `medium` to `high`. The policy prices such a step as no cache write, unless effort splits the cache (see [Optional `router.json`](#optional-routerjson)).
+| Symptom | Change | Risk |
+| --- | --- | --- |
+| Stays on a strong model (`… cheaper, waiting`) | Lower `downgradeMass` | Hard work can move down |
+| Waits too long on the same task (`… cheaper after a check`) | Lower `minDwellRequests` | More cache writes |
+| Moves up on one unclear prompt | Raise `upgradeVotes` or `upgradeBase` | Hard work starts on a weak model |
+| A credits model is blocked (`= cache cap`) | Raise `cashCapUsd` | A larger single cache write |
+| Activity routes rarely apply | Lower `activityMass` | More wrong labels |
+| The classifier often times out | Raise its `timeoutMs` | Turns can start later |
 
-To restore the 1.3 ladder, with Sonnet 5.5 at `low` on the session effort and Haiku 5.5 at `low` effort for `micro`:
+For `cost` and `quality` with `table` or `shadow`, change the field under `modes.<mode>.policy`. It overrides `policy`.
+
+## Policy and modes
+
+`policy` sets how much evidence a route change needs. With `table` and `shadow`, the active mode replaces some fields. An empty cell uses the default. [Modes](routing.md#modes) explains what each mode does to the routes.
+
+| `policy` key | Default | `cost` | `quality` | Effect |
+| --- | ---: | ---: | ---: | --- |
+| `upgradeVotes` | 2 | 2 | 1 | Answers in a row before a move up |
+| `upgradeBase` | 0.75 | 0.75 | 0.6 | Lowest support for a move up |
+| `upgradeSlope` | 0.15 | | | Most that the switch cost raises that bar |
+| `upgradePivotUsd` | 0.5 | | | Switch cost that applies half the slope |
+| `jumpConfidence` | 0.95 | 0.98 | 0.9 | Support for a jump of two or more tiers without votes |
+| `downgradeVotes` | 2 | 1 | 3 | Answers in a row before a move down |
+| `downgradeMass` | 0.9 | 0.65 | 0.95 | Lowest support for a move down |
+| `downgradeSlope` | 0.08 | | | Most that the switch cost raises that bar |
+| `downgradePivotUsd` | 0.5 | | | Switch cost that applies half the slope |
+| `downgradeHorizonTurns` | 5 | | | Turns in which a cheaper route must repay the switch |
+| `minDwellRequests` | 8 | 4 | 16 | Requests after a model change before a cheaper route on the same task |
+| `escalationHoldTurns` | 2 | 1 | 4 | Decisions that keep the route after repeated tool errors raise it |
+| `continuationMass` | 0.7 | | | Probability that a prompt continues the running task |
+| `activityMass` | 0.6 | | | Lowest probability for an activity or phase to apply |
+| `reviewEveryRequests` | 4 | | | Requests between reviews inside a turn. 0 turns reviews off |
+| `cashCapUsd` | 2 | | | Highest estimated cold cache write on a `credits` model |
+
+Support is the classifier's total probability for the tiers in that direction. Before the first measured reply of a conversation, one vote is enough.
+
+- Support, confidence and mass values are 0 to 1. Votes, `downgradeHorizonTurns` and `escalationHoldTurns` are whole numbers from 1.
+- `reviewEveryRequests` and `minDwellRequests` are whole numbers from 0. A pivot must be above 0.
+- `cashCapUsd` limits one estimated write. It does not limit output or session spend.
+
+`modes` takes only `cost` and `quality`, and only a `policy` object in each:
 
 ```json
 {
-  "routes": {
-    "low": { "model": "sonnet", "effort": null },
-    "micro": { "model": "haiku", "effort": "low" }
-  }
+  "mode": "cost",
+  "policy": { "cashCapUsd": 1 },
+  "modes": { "cost": { "policy": { "downgradeVotes": 2 } } }
 }
 ```
 
-No default route runs Claude Fable 5.2 (`fable`). It costs twice Opus 5.5 per input and output token, with the same
-$0.20 cache read. It costs less per task only against Opus at its top
-efforts: on FrontierCode 2.0, Fable at `high` scored 45.3% at $6.72 per task and Opus at `max` 45.5% at $12.82
-(Anthropic's system card, Cognition's runs). To run it where Opus would run at `xhigh` or `max`:
-
-```json
-{ "routes": { "high": { "model": "fable", "effort": "high" } } }
-```
-
-Fable 5.2 requires 30-day data retention (no zero data retention) and has separate, lower rate limits than Opus 5.5.
-A switch to or from it starts a new prompt cache, as any model switch does; its cache writes cost twice Opus's.
-
-Default model settings:
-
-| Alias    | Input / output / cache read, USD per million tokens | Context window | Billing | Effort levels                           |
-| -------- | --------------------------------------------------- | -------------- | ------- | --------------------------------------- |
-| `fable`  | 8 / 40 / 0.2                                        | 1,000,000      | `plan`  | `low`, `medium`, `high`, `xhigh`, `max` |
-| `opus`   | 4 / 20 / 0.2                                        | 1,000,000      | `plan`  | `low`, `medium`, `high`, `xhigh`, `max` |
-| `sonnet` | 2 / 10 / 0.1                                        | 1,000,000      | `plan`  | `low`, `medium`, `high`, `xhigh`, `max` |
-| `haiku`  | 0.1 / 0.5 / 0.01                                    | 1,000,000      | `plan`  | `low`, `medium`, `high`, `xhigh`, `max` |
-
-Prices are configured list-price inputs for estimates. They are not a subscription bill or a claim of savings. Haiku 5.5 lists these prices for prompts up to 100,000 tokens and five times each of them, cache reads and writes included, above that. Its default `longContext` is `{ "above": 100000, "multiplier": 5 }`: a request whose prompt, counting input, cache reads and cache writes, is over `above` tokens is priced at `multiplier` times every rate. Every estimate prices through it. Set `"longContext": null` to remove it, for example when you point the `haiku` alias at another model with `id`. A model with `"efforts": []` receives no effort field. A route in `router.json` without an `effort` takes the effort of that tier's default route. To keep the session effort, clamped to what the model supports, set `"effort": null`, for example `"routes": { "high": { "model": "opus", "effort": null } }`. A 1.3 file whose `low` route had no `effort` kept the session effort; in 1.4 it runs at `high` until you add `"effort": null`.
-
-`models.<alias>.strength` declares an ordinal policy rank, not a measured quality score. Built-in Claude ranks are
-Haiku 1, Sonnet 2, Opus 3 and Fable 4. Cross-model capability comparisons require both ranks; equal ranks compare
-supported effort. Prices affect economics only, never establish strength. A custom model without a rank stays
-unordered, even when priced. Set explicit ranks in mixed profiles when strength-based continuation/observed upgrades
-should recognize their intended order. An accepted ops work phase may still nominate its explicit debug/code cell
-at unknown order, subject to the existing lateral gates; inherited generic cells get no such exception. Changing a preset alias to another model ID drops its inherited rank unless
-you explicitly provide `strength`; changing its tariff does not. Known `[1m]` context hints retain identity.
-
 ## Activity routing
 
-The classifier names the task goal separately from its current phase. The existing `activities` matrix still selects routes; a supported command-only phase can select `ops` without changing the goal. For goal `ops`, accepted `reason` selects the same-tier `debug` preference, and `produce` selects `code`, after mode transformation. Unclear/report phase retains an eligible continuation or uses the fresh generic baseline, not a new ops discount. `activityRouting` decides what the router does with it. [Activity routing](activity-routing.md) explains the defaults for end users.
+`activities` gives a tier another route for one kind of work. The activities are `code`, `debug`, `explore`, `plan`, `review`, `ops` and `docs`.
 
-| `activityRouting` | Behavior                                                                                   |
-| ----------------- | ------------------------------------------------------------------------------------------ |
-| `off`             | Skips the activity and phase questions and does not use activity overrides.                |
-| `on`              | The default since 1.7. Applies the `activities` overrides below.                           |
+| Key | Default | Effect |
+| --- | --- | --- |
+| `activityRouting` | `on` | `off` skips the activity questions and uses `routes` for every turn |
+| `activities.<activity>.<tier>` | [Default routes](routing.md#default-routes) | `model`, `effort` or both |
 
-A `router.json` that still sets `"shadow"`, a mode removed in 1.10.1, is read as not setting it: the default, `on`, runs, and the next save from the pane drops the value.
+A field you leave out comes from the built-in override for that cell. If there is none, it comes from the tier's route:
 
-The seven activities are `code`, `debug`, `explore`, `plan`, `review`, `ops`, and `docs`. The classifier may also answer `uncertain`. In `on`, an activity applies only when its probability is at least `policy.activityMass`. Below that, or on `uncertain`, a new task goes back to its base route if the move passes the cache checks. On the running task the activity can move either way during the turn; see [Changes during a task](user-guide.md#changes-during-a-task). When the classifier gives no usable activity answer, the running activity stays and the tier answer still applies. When it gives no answer at all, the running route stays, until an [outage](user-guide.md#when-the-classifier-gives-no-advice) hands the turn to your session's model. In `off`, the base route runs.
-
-`activities` maps an activity to a tier to a route override. An override may set `model`, `effort`, or both. A field it leaves out comes from the built-in override for that cell, or from the tier's own route, the **base route**, where there is none:
-
-```
+```text
 route(tier, activity) = { ...routes[tier], ...activities[activity][tier] }
 ```
 
-The built-in overrides run only with `activityRouting: "on"`. A `·` cell uses the base route:
-
-| Activity                          | `micro`        | `low`             | `medium`         | `high`       |
-| --------------------------------- | -------------- | ----------------- | ---------------- | ------------ |
-| Base route                        | Haiku · medium | Haiku · high      | Opus · medium    | Opus · xhigh |
-| `code`, `debug`, `plan`, `review` | ·              | **Sonnet · high** | ·                | ·            |
-| `ops`                             | ·              | ·                 | **Haiku · high** | ·            |
-| `explore`, `docs`                 | ·              | ·                 | ·                | ·            |
-
-- `code`, `debug`, `plan`, `review` at `low` run on Sonnet at `high`. Coding is where Haiku 5.5 trails most (Terminal-Bench 4.0: Haiku 39.2%, Sonnet 70.6%). Sonnet at `medium` scored below Haiku at `high` on FrontierCode Main (about 37% against 42%); at `high` it scored about 49%.
-- `ops` at `medium` runs on Haiku at `high`. Command runs last long enough for Haiku to repay its cache write: about 4 requests from Opus at 350,000 tokens of context, against a median run of 6 to 11 requests in one developer's sessions. Haiku is weaker on multi-step tool work (OSWorld 2.1: about 61% against 79% for Opus at `medium`), so `ops` at `high` stays on Opus, and repeated tool errors move an `ops` turn to the `high` route.
-- `explore` and `docs` keep the base routes: moving them saved nothing in that replay, and Haiku scores lower on research benchmarks (Humanity's Last Exam with tools: 50.1% against 63.0% for Opus at `medium`).
-
-These are vendor benchmarks and a list-price replay, not measurements of this router, and they are not a claim of equal quality. The overrides add one (model, effort) pair the base routes do not use, Sonnet at `high`. It is the only route on Sonnet, so activity routing adds one cache. [Activity routing](activity-routing.md) has the evidence per cell and its limits.
-
-A user file merges over these overrides one field at a time, as `routes` does. This sets only the effort of the built-in `code` override at `low`, so the cell runs Sonnet at `xhigh`, and adds a new override at `high`:
+This raises the built-in `code` override at `low` to Sonnet at `xhigh`, and adds one for `docs` at `medium`:
 
 ```json
 {
   "activities": {
-    "code": { "low": { "effort": "xhigh" }, "high": { "effort": "max" } }
+    "code": { "low": { "effort": "xhigh" } },
+    "docs": { "medium": { "model": "sonnet" } }
   }
 }
 ```
 
-An override for a cell with no built-in names both fields, or inherits the missing one from the base route. This runs `docs` at `medium` on Sonnet at the base route's `medium` effort:
+- `effort: null` keeps the session's effort.
+- A cell in the profile file cannot be `null`. To cancel a built-in override, write the tier's own model and effort, or use a [project setting](#project-routing-settings).
+- An override stays when you change the tier's route. If you move `routes.low` to Opus, `code` at `low` still runs Sonnet.
 
-```json
-{ "activities": { "docs": { "medium": { "model": "sonnet" } } } }
-```
-
-- `effort: null` keeps the session effort, as in `routes`.
-- A cell in the profile file cannot be `null`. Set it to the base route to run that route explicitly. In [project routing settings](#project-routing-settings), a `null` cell follows the tier’s route as it changes. The pane stores this when you choose **Use tier model** and Save.
-- An override applies to whatever the tier's route is. If you move `routes.low` to Opus, the built-in `code` override at `low` still runs Sonnet. Set it to match, or remove it.
-- Unknown activities and tiers, unknown model aliases, and invalid efforts make the file invalid, like any other invalid setting. The pane refuses to save one and names it, such as `activities.code.low.model is not in models`.
-- The Routes tab counts the prompt caches the routes use: one per model on Opus 5.5, Sonnet 5.5, Haiku 5.5 and Fable 5.2, one per (model, effort) pair on a provider that caches each effort apart.
-
-`policy.activityMass` (default `0.6`) is the lowest probability at which an activity applies. The Policy tab sets it under **Activities**, from 50% to 80%. It has not been tuned on any classifier, and the probe results do not record probabilities, so there is no data to tune it on yet.
-
-Switch the mode with `/router activities off|on`, or with the **Activity routing** selector at the top of the Routes tab. The command saves a project override at once; the selector joins the routing draft until **Save**. Choosing `on` explicitly overrides a lower-layer `off`.
-
-**Upgrade from 1.6.** 1.6 asked the activity but ran the base routes, with Sonnet at `medium` in every override. A file with `"activityRouting": "off"` keeps it; any other file now runs `on`. Run `/router activities off` after upgrading to keep 1.6's routes. A session started on Sonnet 5.5 now starts with routing on, because Sonnet runs the `code` cell at `low`; to stay on Sonnet in that session, choose it with `/model` or run `/router off`, and run `/router activities off` to make future Sonnet sessions start with routing off. Cells you saved stay as written. A cell that sets one field takes the other from 1.7's built-in for that cell, or from the base route where 1.7 has none (`explore` and `docs` at `medium`, `docs` at `low`). 1.6's overrides in those cells and in `ops` at `medium` were Sonnet · medium, so such a cell can now run another model or effort; write both fields to keep 1.6's route. A 1.6 removal of a built-in that 1.7 no longer has, such as `docs` at `low`, stays in the file as the tier's route; its cell on the Routes tab says "same as the tier’s model: no effect", and **Use tier model** drops it.
-
-**Rollback.** To go back to 1.6 behavior without downgrading, set `"activityRouting": "off"`. Router 1.6 reads the same keys; under 1.6 a file without `activityRouting` runs 1.6's default. Router 1.10.0 and earlier reset the activity stats store that this version writes without a `shadow` key. Router 1.5 rejects unknown keys and makes routing unavailable. Before you install 1.5 again, remove `activities`, `activityRouting`, and `policy.activityMass` from `router.json`.
+To switch it for one project, run `/router activities off`.
 
 ## Classifiers
 
-The saved `clef` choice now selects [Clef 2](https://developers.cloudflare.com/ai/models/@cf/cloudflare/clef-2/).
-If you override its URL, set the matching request `model` and `label` too. A timeout-only override still uses Clef 2.
+The classifier reads the prompt and rates the work. `classifier` selects one entry of `classifiers`. Only the active entry receives text.
 
-`classifier` names the active entry of `classifiers`. Each entry names its wire protocol in `api`: `system-one` for Jev, Clef 2, Clef Flash, Clef Omni, Valar Joey and Valar Elephant, `openai-decisions` for OpenAI, and `ollama` for a local Ollama server. Every protocol is converted to the same advice, so the routing policy does not change with the classifier. Unless `activityRouting` is `off`, each one is also asked for the turn's [activity](#activity-routing); the answer is optional, and a missing or malformed one keeps the activity already running. Cloudflare wraps the System One answer in `{ result, success, errors }`; Router reads both forms.
-
-| `classifier` | Endpoint                                                                                                 | Request `model` | Key option             | `timeoutMs` |
-| ------------ | -------------------------------------------------------------------------------------------------------- | --------------- | ---------------------- | ----------: |
-| `jev`        | `https://api.typesafe.ai/v1/systemone`                                                                   | `jev-1.14.0`    | `typesafe_api_key`     |      `1500` |
-| `clef`       | `https://api.cloudflare.com/client/v4/accounts/{cloudflare_account_id}/ai/run/@cf/cloudflare/clef-2`     | `clef-2`        | `cloudflare_api_token` |      `3000` |
-| `clef-flash` | `https://api.cloudflare.com/client/v4/accounts/{cloudflare_account_id}/ai/run/@cf/cloudflare/clef-flash` | `clef-flash`    | `cloudflare_api_token` |      `3000` |
-| `clef-omni`  | `https://api.cloudflare.com/client/v4/accounts/{cloudflare_account_id}/ai/run/@cf/cloudflare/clef-omni`  | `clef-omni`     | `cloudflare_api_token` |      `3000` |
-| `openai`     | `https://api.openai.com/v1/decisions`                                                                    | `gpt-6-luna`    | `openai_api_key`       |      `3000` |
-| `valar-joey` | `https://api.valarhq.ai/v1/decisions`                                                                    | `joey-1`        | `valar_api_key`        |      `3000` |
-| `valar-elephant` | `https://api.valarhq.ai/v1/decisions`                                                                | `elephant-1`    | `valar_api_key`        |      `3000` |
-| `ollama`     | `http://127.0.0.1:11434/api/chat`                                                                        | `qwen3.5:9b`    | none                   |      `5000` |
-
-`jev` is the default. Select another one with a row on the pane's **Classifier** tab, or in `router.json`:
+| `classifier` | Name | Text goes to | Request `model` | Plugin options | `timeoutMs` |
+| --- | --- | --- | --- | --- | ---: |
+| `jev` (default) | Jev | `api.typesafe.ai` | `jev-1.14.0` | `typesafe_api_key` | 1500 |
+| `clef` | Clef 2 | `api.cloudflare.com` | `clef-2` | `cloudflare_api_token`, `cloudflare_account_id` | 3000 |
+| `clef-flash` | Clef Flash | `api.cloudflare.com` | `clef-flash` | Same as `clef` | 3000 |
+| `clef-omni` | Clef Omni | `api.cloudflare.com` | `clef-omni` | Same as `clef` | 3000 |
+| `openai` | OpenAI | `api.openai.com` | `gpt-6-luna` | `openai_api_key` | 3000 |
+| `valar-joey` | Valar Joey | `api.valarhq.ai` | `joey-1` | `valar_api_key` | 3000 |
+| `valar-elephant` | Valar Elephant | `api.valarhq.ai` | `elephant-1` | `valar_api_key` | 3000 |
+| `ollama` | Ollama | This machine | `qwen3.5:9b` | None | 5000 |
 
 ```json
 { "classifier": "clef-flash" }
 ```
 
-An entry has six fields: `label` (the name the band and pane show), `api`, `endpoint`, `model`, `keyOption`, and `timeoutMs`. An entry without `api` speaks `system-one`. `endpoint` must use `https`; plain `http` is accepted only for `localhost`, `127.0.0.1`, or `[::1]`, because the key travels with each request. A `{name}` in `endpoint` is filled from the plugin option of that name, URL-encoded. `keyOption` names the plugin option sent as the bearer token, or is `null` when the service takes no key. Override one field of a built-in entry and the rest stay, for example `"classifiers": { "clef": { "timeoutMs": 4000 } }`.
+**Credentials.** Run `/plugin configure router` to save a plugin option. If an option is empty, Router reads the environment variable with the same name in upper case, such as `TYPESAFE_API_KEY`. Then it reads `CLAUDE_PLUGIN_OPTION_<NAME>`, such as `CLAUDE_PLUGIN_OPTION_TYPESAFE_API_KEY`. Export variables before you start `claude`. Keys never go in `router.json`. Give a Cloudflare token Workers AI permission only.
 
-You can add an entry for another service that speaks one of the three protocols. Its `keyOption` and endpoint placeholders must be one of `typesafe_api_key`, `cloudflare_api_token`, `cloudflare_account_id`, `openai_api_key`, or `valar_api_key`, or `null` for no key. Claude Code lets a Mod read only the options its manifest declares and environment variables it names in code, so an entry cannot bring a key of its own. Nor can it add request headers. Override a classifier endpoint only in a trusted profile and only with a service you trust to receive the configured key and prompt text. For example, a company proxy in front of Jev:
+**Text sent.** `context` limits it. Subagent tasks use the same length limit.
+
+| `context` key | Default | Effect |
+| --- | --- | --- |
+| `recentTurns` | 6 | Earlier user and assistant messages sent with the prompt |
+| `maxTextChars` | 1200 | Characters kept per text. The middle of a longer text is cut |
+| `redactSecrets` | `true` | Masks secrets before sending ([below](#classifier-secret-redaction)) |
+
+[Request flow](architecture.md#request-flow) shows when Router sends it. [Choose the classifier](user-guide.md#choose-the-classifier) has the pane steps.
+
+### Change or add a classifier
+
+| `classifiers.<id>` key | Effect |
+| --- | --- |
+| `label` | Name in the band and pane |
+| `api` | `system-one` (default), `openai-decisions` or `ollama` |
+| `endpoint` | `https` URL. Plain `http` only for `localhost`, `127.0.0.1` or `[::1]` |
+| `model` | Model name in the request |
+| `keyOption` | Plugin option sent as the bearer token, or `null` for no key |
+| `timeoutMs` | Deadline in milliseconds. The turn continues without advice after it |
+
+For a built-in id, write only what changes. A new id needs every key except `api`. This sends Jev requests through a company proxy:
 
 ```json
 {
@@ -446,162 +471,136 @@ You can add an entry for another service that speaks one of the three protocols.
 }
 ```
 
-The active classifier receives the current prompt and recent dialogue, as described in the [architecture](architecture.md#request-flow). Give a Cloudflare token Workers AI permissions only. The routing policy thresholds were tuned against Jev, and `activityMass` against none; another classifier's probabilities can place the same prompt differently.
+- The endpoint receives your key and prompt text. Use only a service you trust.
+- `keyOption` must be one of the five plugin options in the table above. Router cannot read another key or add headers.
+- `{cloudflare_account_id}` in an endpoint is filled from the plugin option of that name.
+- If you change the `clef` endpoint, set its `model` and `label` too.
+- The policy thresholds can fit one classifier better than another.
 
-To check a classifier outside Claude Code, run `node scripts/probe-classifier.mjs [classifier]` from a checkout. It reads `router.json` and the upper-case variables `TYPESAFE_API_KEY`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `OPENAI_API_KEY`, and `VALAR_API_KEY` from the environment or `./.env`; it does not read plugin options or the `CLAUDE_PLUGIN_OPTION_*` names. It sends the router's real request and prints the status, latency, and parsed answer. On a parse failure it can print part of the provider response; check output for sensitive data before sharing it. `node scripts/probe-activity.mjs [classifier]` does the same for the activity question with the [probe set](evaluation.md#activity-probe-set).
+To test a classifier, run `node scripts/probe-classifier.mjs [classifier]` from a checkout. It sends one real request, which can be billed. It reads `router.json`, and keys from the environment or `./.env`. If the answer does not parse, it prints part of the response, so check it before you share it.
 
 ### Classifier secret redaction
 
-`context.redactSecrets` is a boolean and defaults to `true`. Router replaces recognized private key blocks, authorization values, API tokens, and secret assignment values with `[redacted]` in the text it sends to the classifier. This also applies to local classifiers. It does not change the prompt Claude Code sends to the model that runs the turn.
+Router replaces text that looks like a secret with `[redacted]` before it sends text to any classifier, local ones included. The model that runs your turn still gets the original prompt.
 
-Set `"context": { "redactSecrets": false }` in your router profile to turn it off. A project routing patch cannot change this setting. Redaction is pattern-based, not a guarantee: unfamiliar formats or fragments of a token split by `context.maxTextChars` can still be sent. Do not paste real secrets into a prompt.
+| Masked | Pattern |
+| --- | --- |
+| Private keys | `-----BEGIN … PRIVATE KEY-----` blocks |
+| Authorization headers | Everything after `Authorization:` on the line |
+| Bearer tokens | `Bearer` and 16 or more characters |
+| Assignments at the start of a line | Names that end in `token`, `secret`, `password`, `credentials` or `key`, such as `API_KEY=` or `apiKey:` |
+| Anthropic and OpenAI keys | `sk-ant-`, `sk-proj-`, `sk-svcacct-`, `sk-` |
+| GitHub, GitLab and Slack tokens | `ghp_`, `gho_`, `github_pat_`, `glpat-`, `xoxa-`, `xoxb-`, `xoxp-`, `xoxr-`, `xoxs-` |
+| AWS and Google keys | `AKIA`, `AIza` |
+
+**Redaction can miss a secret.** It does not catch other formats, an assignment in the middle of a line, or part of a token cut by `maxTextChars`. Do not paste real secrets into a prompt.
+
+To turn it off, set this in your profile. Project settings cannot change it:
+
+```json
+{ "context": { "redactSecrets": false } }
+```
 
 ### OpenAI
 
-`openai` sends the prompt and recent dialogue to OpenAI's Decisions API, `POST /v1/decisions`, with `gpt-6-luna`. Save an OpenAI API key in `openai_api_key`. The Decisions API is in public beta, and this adapter follows its guide, not a live check of every response shape.
+`openai` calls the Decisions API, `POST /v1/decisions`. Save the key as `openai_api_key`. Router does not reuse a key from another tool.
 
 ### Valar
 
-`valar-joey` (`joey-1`) and `valar-elephant` (`elephant-1`) use the [Valar Decisions API](https://docs.valarhq.ai/api-reference/decisions-api/create-a-decision) in its default `asap` window. Save a Valar API key with Decisions access as `valar_api_key` or export `VALAR_API_KEY`. A key you already use for Valar generation can also be supplied explicitly if it has Decisions access. Router does not read ValarCode login or proxy credentials, or reuse OpenAI or Claude's generation credentials automatically.
-
-Choose **Valar Joey** or **Valar Elephant** on the **Classifier** tab, or set `"classifier": "valar-joey"` or `"classifier": "valar-elephant"` in the selected router file. The execution provider stays the same, and the selected classifier alone receives bounded prompt text at `api.valarhq.ai`. A rejected key, unavailable model, or timeout follows Router's [no-advice behavior](user-guide.md#when-the-classifier-gives-no-advice); it does not send the prompt to another classifier. See [Valar pricing](https://docs.valarhq.ai/pricing-for-agents.md) for current rates.
+`valar-joey` and `valar-elephant` call the [Valar Decisions API](https://docs.valarhq.ai/api-reference/decisions-api/create-a-decision). One key with Decisions access, saved as `valar_api_key`, serves both. Router does not read ValarCode logins or proxy credentials.
 
 ### Ollama
 
-`ollama` needs no key and keeps the text on this machine. Run `ollama serve`, pull the model named in `model`, and select the classifier. `model` is any tag you have pulled, such as `qwen3.5:9b`; change it under `classifiers.ollama.model`. Plain `http` works only on `localhost`, `127.0.0.1`, or `[::1]`, so a server on another machine needs an `https` endpoint, and the prompt text then leaves this machine. Each request turns thinking off. The activity is a second request, sent after the route answer parses and only when at least 300 ms of the deadline remain; if it fails, the turn keeps the running activity and the classifier is not counted as failed. If Ollama rejects that setting for a model, the request fails and the router keeps the baseline. Ollama unloads an idle model after its keep-alive period, and the first request after that can exceed `timeoutMs` while the model loads; the router then keeps the baseline for that turn.
-
-## Subagent routing
-
-`subagentRouting` gives each subagent one model when it starts, as the router gives each main turn one. It never changes the model between a subagent's steps: that would rewrite its context cold. With `CLAUDE_CODE_SUBAGENT_MODEL=sonnet`, agents that name no model already run on Sonnet. The router chooses per task instead: Haiku for exploration, Opus only for clearly hard work, Sonnet for the rest. It also routes the built-in Explore and Plan agents, which ignore that variable.
-
-| `subagentRouting` | Behavior                                                                                  |
-| ----------------- | ----------------------------------------------------------------------------------------- |
-| `off`             | Asks nothing, records nothing. Every agent runs on the model Claude Code gives it.        |
-| `on`              | The default. Sends the decided model, which Claude Code uses in place of the agent's own. |
-
-A file that still sets `"shadow"` is read as not setting it, so subagents are routed (`on`).
-
-**Which agents are routed.** The router reads the definition file of the agent being started: a plugin agent's file under the plugin's install path, a project agent's under `.claude/agents`, your own under `~/.claude/agents`. It routes the agent when its frontmatter:
-
-- names no `model`;
-- says `model: inherit`, which means "the main conversation's model", and the router routes that too;
-- or sets `modelRouting: auto`. The agent's `model` is then what it runs on without the router.
-
-An agent whose `model` names a model, such as `model: haiku`, keeps it. The Usage tab counts it as `pinned`. An agent whose file the router cannot find or read keeps its model as `unknown`; so does a plugin that keeps its agents outside `agents/`. Claude Code ignores frontmatter keys it does not know, so `modelRouting: auto` changes nothing without the router. To let the router choose a pinned agent's model, add the key to the agent's frontmatter:
-
-```yaml
----
-name: runner
-model: haiku # without the router
-modelRouting: auto # the router may choose
----
-```
-
-These agents always keep their model:
-
-- a fork;
-- an Agent call that names a `model`;
-- a teammate;
-- a workflow `agent({ model })`: the script chose it. A workflow `agent()` without a model is classified like `general-purpose`, unless you set `workflow-subagent` to `null` under `subagents.types`;
-- a resumed subagent: it runs on the model of its first spawn, and Claude Code lets a hook only refuse a resume;
-- a built-in agent other than Explore, Plan and general-purpose: its definition is not on disk.
+`ollama` needs no key, and the text stays on this machine. `model` can be any tag you have pulled:
 
 ```json
 {
-  "subagentRouting": "on",
+  "classifier": "ollama",
+  "classifiers": { "ollama": { "model": "qwen3.5:9b" } }
+}
+```
+
+- Router asks for the activity in a second request, only if 300 ms or more of the deadline remain. If that request fails, the running activity stays.
+- Ollama gives no phase and does not say whether a prompt continues the task.
+- Each request turns thinking off. A model that rejects this setting gives no advice.
+- If the first request after a model unloads is slow, raise `timeoutMs`.
+
+[Use Ollama](user-guide.md#use-ollama) has the setup steps.
+
+## Subagent routing
+
+Router can choose the model of each subagent once, when it starts. It does not change the effort, and it never changes the model later.
+
+| Key | Default | Effect |
+| --- | --- | --- |
+| `subagentRouting` | `on` | `off` keeps Claude Code's model for every subagent |
+| `subagents.types` | See below | Rule per agent type: an alias, `classify`, or `null` to never route it |
+| `subagents.light` | `haiku` | Model for exploration and `micro` tasks |
+| `subagents.standard` | `sonnet` | Model for other tasks |
+| `subagents.heavy` | `opus` | Model for clearly hard tasks |
+| `subagents.heavyMass` | 0.8 | Probability of `high` that selects `heavy` |
+
+The default `types` are `"Explore": "haiku"`, and `classify` for `Plan`, `general-purpose` and `workflow-subagent`. Your entries add to them:
+
+```json
+{
   "subagents": {
-    "types": {
-      "Explore": "haiku",
-      "Plan": "classify",
-      "general-purpose": "classify"
-    },
-    "light": "haiku",
-    "standard": "sonnet",
-    "heavy": "opus",
-    "heavyMass": 0.8
+    "types": { "Plan": "opus", "workflow-subagent": null },
+    "heavyMass": 0.9
   }
 }
 ```
 
-The values above are the defaults.
+A key without a colon matches only Claude Code's built-in agent of that name. `plugin:name` matches that plugin's agent. In a profile without a preset, set `light`, `standard` and `heavy` before you turn this on.
 
-Workflow agents are routed by default, classified like `general-purpose`. The key is the engine's own name for them, `workflow-subagent` (whatever type the script gives an agent does not apply to it); its value is a models key, `classify`, or `null` to keep Claude Code's pick:
+**Which agents are routed.** The first row that matches decides:
 
-```json
-{ "subagents": { "types": { "workflow-subagent": null } } }
+| The agent | Result |
+| --- | --- |
+| Is a fork | Keeps its model |
+| Is a workflow agent with its own `model` | Keeps its model |
+| Is a workflow agent without one | Follows `types["workflow-subagent"]` |
+| Was started with a `model` in the Agent call | Keeps its model |
+| Is a teammate | Keeps its model |
+| Has a type listed in `types` | Follows that rule, even if its file names a model |
+| Is another built-in agent | Keeps its model |
+| Has no definition file that Router can find and read | Keeps its model |
+| Has no `model`, `model: inherit` or `modelRouting: auto` in its file | `classify` |
+| Names a model in its file | Keeps its model |
+
+A resumed subagent keeps the model of its first start.
+
+Router looks for definition files in `.claude/agents`, then in `agents` in the profile directory. For a plugin agent, it reads `agents` in the plugin's install path.
+
+To let Router choose for an agent that names a model, add `modelRouting: auto` to its file. Claude Code ignores the key:
+
+```yaml
+---
+name: runner
+model: haiku # without Router
+modelRouting: auto
+---
 ```
 
-- `types` overrides the rule for an agent type: a models key, `classify`, or `null` to never route it. A user file adds to the defaults. A key without a colon matches only Claude Code's built-in of that name, such as `Explore`; a project agent named `Explore` replaces the built-in and follows its own definition. A `plugin:name` key matches only that plugin's agent. A listed type is routed even if its definition pins a model.
-- `classify` asks the active classifier, once, with the task's description and prompt. It sends no history and no tool results. The task runs on `heavy` when the classifier gives `high` at least `heavyMass`. It runs on `light` for exploration (the `explore` activity above `policy.activityMass`) or the `micro` tier. Everything else runs on `standard`. Every routed agent not listed in `types` is classified. In `on` the spawn waits up to the classifier's `timeoutMs`, at most 3 seconds.
-- A classifier failure or a missing key keeps the model Claude Code gives the agent, and so does a model that `availableModels` blocks, or settings the router cannot read. So does routing off: `/router off`, or a `/model` choice.
-- A spawn sets a model, not an effort. An agent's `effort` frontmatter still applies.
+**How `classify` works.** Router sends the task's description and prompt to the active classifier, without history or tool results. The start waits for the classifier's `timeoutMs`, but at most 3 seconds. The agent keeps Claude Code's model if:
 
-The Usage tab's **SUBAGENTS** section shows, per agent type, what routing cost against the model Claude Code would have used, and which agents passed through and why. [Evaluation](evaluation.md#subagent-routing) says what to look for. To stop it, set `"off"`. Router 1.8 rejects both keys as unknown, so remove `subagentRouting` and `subagents` before you downgrade. Subagent routing needs the `agent.spawn` hook: it was checked live on Claude Code 2.1.321.
+- the classifier gives no answer
+- `availableModels` does not allow the chosen model
+- the chosen model is held out after a failure
+- routing is off for the session
 
-## Optional `router.json`
+## Accounts and fallback chains
 
-Start with the setting you need and leave the rest at defaults. For example, require three votes before moving to a cheaper tier and allow Jev up to two seconds:
+When a model fails, Router [holds it out](user-guide.md#when-a-model-fails) and another model takes the turn. These settings choose that model and group models that share a quota.
 
-```json
-{
-  "classifiers": { "jev": { "timeoutMs": 2000 } },
-  "policy": { "downgradeVotes": 3 }
-}
-```
+| Key | Default | Effect |
+| --- | --- | --- |
+| `fallbacks.<alias>` | None | Ordered list of stand-ins, as `alias` or `alias@effort` |
+| `models.<alias>.account` | `plan` for `plan` models, else the alias | Models on one account are held together when its quota is used up |
+| `accounts.<name>.reset` | None | `{ monthly, tz }`: the day (1 to 28) and IANA time zone of a monthly spend limit reset |
+| `models.<alias>.requiresOwnHistory` | `false` | Router never moves the conversation between this model and another |
 
-The Mod validates the whole file. Unknown keys and invalid values make routing unavailable with a general configuration error. Retired gateway keys and the 1.1 `jev` section trigger a migration instruction. The migration command reports an invalid setting path and does not print its value.
-
-| Section                        | Supported fields                                                                                                                                                                                                                                                                                                                                                                                   | Defaults                                                     |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `baselineTier`                 | `micro`, `low`, `medium`, `high`                                                                                                                                                                                                                                                                                                                                                                   | `low`                                                        |
-| `routes.<tier>`                | `model`, optional `effort` (a level, or `null` for the session effort)                                                                                                                                                                                                                                                                                                                             | As in the route table above                                  |
-| `activityRouting`              | `off`, `on`                                                                                                                                                                                                                                                                                                                                                                                        | `on`                                                         |
-| `mode`                         | `cost`, `balanced`, `quality` ([Routing modes](routing-modes.md))                                                                                                                                                                                                                                                                                                                                  | `balanced`                                                   |
-| `modes.<cost\|quality>.policy` | any `policy` field, used while that mode is active                                                                                                                                                                                                                                                                                                                                                 | [Routing modes](routing-modes.md#policy-per-mode); not tuned |
-| `activities.<activity>.<tier>` | optional `model` and `effort`, as in `routes`                                                                                                                                                                                                                                                                                                                                                      | The overrides in [Activity routing](#activity-routing)       |
-| `models.<alias>`               | `id`, `input`, optional `output`, `cacheRead`, optional `longContext` (`above`, `multiplier`, or `null`), optional `offPeak` (`multiplier`, `peakDays` as UTC weekdays 0–6 from Sunday, `peakHoursUtc` as `[from, to)` hour ranges, or `null`), `contextWindow`, `billing`, `efforts`, optional `strength`, optional `capability`, optional `autoUse`, `imageInput`, optional `account`, optional `requiresOwnHistory` | Four defaults above                                          |
-| `fallbacks.<alias>`            | A list of `alias` or `alias@effort` entries: the models that stand in when `<alias>` is held out                                                                                                                                                                                                                                                                                                   | `{}` (none)                                                  |
-| `accounts.<name>.reset`        | `monthly` (day 1-28) and `tz` (an IANA time zone)                                                                                                                                                                                                                                                                                                                                                  | `{}` (none)                                                  |
-| `cache`                        | `mode`, `effortScope`, `writeMultiplier`, `ttlMs`, `warmMarginMs`                                                                                                                                                                                                                                                                                                                                  | `5m: 1.25`, `1h: 2`; `300000` / `3600000` ms; `30000` ms     |
-| `policy`                       | Fields below                                                                                                                                                                                                                                                                                                                                                                                       | Values below                                                 |
-| `classifier`                   | An id in `classifiers`                                                                                                                                                                                                                                                                                                                                                                             | `jev`                                                        |
-| `classifiers.<id>`             | `label`, `api`, `endpoint`, `model`, `keyOption`, `timeoutMs`                                                                                                                                                                                                                                                                                                                                      | [Classifiers](#classifiers) above                            |
-| `context`                      | `recentTurns`, `maxTextChars`, `redactSecrets` ([Classifier secret redaction](#classifier-secret-redaction))                                                                                                                                                                                                                                                                                       | `6`, `1200`, `true`                                          |
-| `subagentRouting`              | `off`, `on`                                                                                                                                                                                                                                                                                                                                                                                        | `on`                                                         |
-| `subagents`                    | `types` (type → models key, `classify` or `null`), `light`, `standard`, `heavy`, `heavyMass`                                                                                                                                                                                                                                                                                                       | [Subagent routing](#subagent-routing)                        |
-
-Policy defaults:
-
-| Field                   | Default | Meaning                                                                                              |
-| ----------------------- | ------: | ---------------------------------------------------------------------------------------------------- |
-| `upgradeVotes`          |     `2` | Consecutive supporting votes before an upgrade; one before a history's first measured reply.         |
-| `upgradeBase`           |  `0.75` | Minimum probability mass required for an upgrade.                                                    |
-| `upgradeSlope`          |  `0.15` | Maximum increase to the upgrade bar from estimated switching cost.                                   |
-| `upgradePivotUsd`       |   `0.5` | Cost scale used by the upgrade bar. Must be positive.                                                |
-| `jumpConfidence`        |  `0.95` | Support for a two-tier jump without waiting for votes.                                               |
-| `downgradeVotes`        |     `2` | Consecutive supporting votes before a downgrade; one before a history's first measured reply.        |
-| `downgradeMass`         |   `0.9` | Minimum probability mass at or below the target tier required for a downgrade.                       |
-| `downgradeSlope`        |  `0.08` | Maximum increase to the downgrade bar from estimated switching cost.                                 |
-| `downgradePivotUsd`     |   `0.5` | Cost scale used by the downgrade bar. Must be positive.                                              |
-| `downgradeHorizonTurns` |     `5` | Later turns included in a downgrade payback estimate.                                                |
-| `continuationMass`      |   `0.7` | Advice probability at which a new prompt counts as the running task, not a new one.                  |
-| `escalationHoldTurns`   |     `2` | Decisions held after a repeated tool error escalates the route; each turn and in-turn review counts. |
-| `cashCapUsd`            |     `2` | Maximum estimated cold cache write for a `credits` model. It does not cap output or session spend.   |
-| `activityMass`          |   `0.6` | Minimum probability for the classifier's activity to apply. Not tuned on any classifier.             |
-| `reviewEveryRequests`   |     `4` | Requests between classifier reviews inside a turn; `0` turns them off. Not tuned.                    |
-| `minDwellRequests`      |     `8` | Requests after a model change before a cheaper route on the same task. Not tuned.                    |
-
-The pane saves a subset of these settings as [project routing overrides](#project-routing-settings). **Routes** and **Policy** share one draft. **Mode**, **Engine**, classifier and deadline picks save at once; `/router activities` and `/router engine` use the same store path. A successful save applies from the next turn. Profile-owned settings such as model aliases, classifier definitions and credential bindings still require a direct edit.
-
-The shared `.claude/router.json` can set only `mode`, for example `{ "mode": "cost" }`. See [Project routing settings](#project-routing-settings) for the optional local file, stored overrides and what wins.
-
-Opus 5.5, Sonnet 5.5, Haiku 5.5 and Fable 5.2 keep one prompt cache across effort levels, so the policy prices an effort-only move, such as Opus at `medium` to Opus at `high`, as no cache write. Transcripts support that price, with limits; see [What we do not know yet](activity-routing.md#what-we-do-not-know-yet). On Amazon Bedrock, Google Cloud, Microsoft Foundry, a custom `ANTHROPIC_BASE_URL`, or with `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`, each effort has its own cache and the move pays its write. A HIPAA configuration cannot be detected; the router then prices those moves as free.
-
-Native cache freshness is unknown after 270 seconds or after a history reset. Claude usage does not report the cache TTL. The policy evaluates price bounds for five-minute and one-hour writes, but the one-hour case is not observed fact. See the [architecture](architecture.md#cache-and-cost) for the estimate rules.
-
-### Accounts and fallback chains
-
-When a model is held out of routing ([When a model fails](user-guide.md#when-a-model-fails)), its turn can run a stand-in you choose. Four settings describe it. This file is valid on the default Anthropic profile as it stands, because each added model is defined in full (`id`, prices, `contextWindow`, `billing`, `efforts`). Under a provider profile that already defines `glm` or `k3`, a shorter entry such as `"glm": { "account": "zai" }` is enough:
+This adds GLM to the Anthropic profile as a stand-in:
 
 ```json
 {
@@ -619,16 +618,6 @@ When a model is held out of routing ([When a model fails](user-guide.md#when-a-m
       "billing": "credits",
       "efforts": ["low", "high", "max"],
       "account": "zai"
-    },
-    "k3": {
-      "id": "kimi-k3.1-pro[1m]",
-      "input": 2,
-      "output": 10,
-      "cacheRead": 0.2,
-      "contextWindow": 1048576,
-      "billing": "credits",
-      "efforts": ["low", "high", "max"],
-      "requiresOwnHistory": true
     }
   },
   "accounts": {
@@ -637,57 +626,25 @@ When a model is held out of routing ([When a model fails](user-guide.md#when-a-m
 }
 ```
 
-- **`fallbacks`:** per source model key, an ordered list of targets; the router takes the first one that is allowed and not held. An entry is `alias` or `alias@effort`; the effort must be one of the target's `efforts`. A bare `alias` runs at the source's effort; one the target does not support moves down to the nearest it does, or to its lowest when none is below. A target is a route of its own and need not appear in any tier. The list is not followed through: a target's own chain is not used. Subagents and the `auto` engine use no chains.
-- **`models.<alias>.account`:** the quota account the model belongs to, a name of letters, digits, dots, dashes and underscores. A model with `billing: "plan"` is on the account `plan` by default; any other model is its own account, named by its key. `plan` is the Claude plan's account, so a credits model cannot use it, and a credits model keyed `plan` must set another account. Models that share an account are held out together when its quota is used up.
-- **`accounts.<name>.reset`:** `{ "monthly": <1-28>, "tz": "<IANA zone>" }`, the day a monthly spend limit resets. Only a failure whose text names a spend cap (such as "spend limit") uses it. With a reset date, that hold lasts until the reset, midnight in `tz` on that day; without one it lasts 24 hours and the next turn after it tries again. In both cases the router also tries the account before the hold ends: after 1 hour, then at doubling waits (2, 4, 8, 16 hours) up to once a day, and an answer ends the hold early. A balance hold is tried the same way ([When a model fails](user-guide.md#when-a-model-fails)); no setting changes these times.
-- **`models.<alias>.requiresOwnHistory`:** `true` for a model that reads only its own thinking history. The Kimi preset sets it ([providers](providers.md#kimi-and-history)). The router never switches the main conversation into or out of it from another physical model, in Table, Shadow or Auto. If the native session model has this setting, other models are not compatible candidates; if none is eligible, normal no-route handling keeps the host request unchanged rather than inventing a substitute, unless Auto excludes the native model, in which case the step stops without sending a request. Holds do not authorize retries or a cross-history fallback.
+Your endpoint must serve both models, for example [through model-proxy](providers.md#mix-anthropic-and-deepseek-with-model-proxy).
 
-Each of these makes the file invalid, and routing unavailable, until fixed. The message names the setting, never its value:
+- Router takes the first target that is allowed, not held, and fits the context and images. It does not follow the target's own list. If no target fits, the nearest tier on another model runs.
+- A target without `@effort` uses the source's effort, or the nearest lower one the target supports. A target does not need to be in `routes`.
+- `auto` and subagents do not use `fallbacks`.
+- Without `reset`, a spend-limit hold ends after 24 hours. With it, the hold ends at midnight in `tz` on that day. [Router tries the account earlier](user-guide.md#when-a-model-fails) in both cases.
 
-| Message                                                                                          | Cause                                                                                       |
-| ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| `fallbacks.<alias> is not in models`                                                             | The source key is not a model.                                                              |
-| `fallbacks.<alias> must be a list`                                                               | The value is not a list.                                                                    |
-| `fallbacks.<alias>[i] must be a models key or models key@effort`                                 | An entry is not a string of that shape.                                                     |
-| `fallbacks.<alias>[i] is not in models`                                                          | A target key is not a model.                                                                |
-| `fallbacks.<alias>[i] is the model it stands in for`                                             | A model lists itself.                                                                       |
-| `fallbacks.<alias>[i] is listed twice`                                                           | A target appears twice in one chain.                                                        |
-| `fallbacks.<alias>[i] effort is not supported by its model`                                      | The effort is not in the target's `efforts`.                                                |
-| `fallbacks.<alias> mixes a model that requires its own history with another model`               | A chain holds such a model together with another.                                           |
-| `models.<alias>.account must be a name of letters, digits, dots, dashes and underscores`         | A bad account name.                                                                         |
-| `models.<alias>.account must not be plan for a credits model: plan is the Claude plan's account` | A credits model names the account `plan`, or is keyed `plan` without an account of its own. |
-| `models.<alias>.requiresOwnHistory must be a boolean`                                            | Not `true` or `false`.                                                                      |
-| `accounts.<name>.reset.monthly must be a day from 1 to 28`                                       | The day is not a whole number from 1 to 28.                                                 |
-| `accounts.<name>.reset.tz must be an IANA time zone`                                             | The zone is missing or unknown.                                                             |
+A chain is invalid if a target is not in `models`, repeats, is the source itself, or has an unsupported effort. It also cannot mix a `requiresOwnHistory` model with another one. A `credits` model cannot use the account `plan`. An account name has up to 64 letters, digits, dots, dashes and underscores, and starts with a letter or digit.
 
-The pane reads these settings but does not write them: **Routes** shows the chains in **FALLBACKS**, **Now** shows what is held. Edit the file directly.
+The pane shows chains and holds but does not edit them.
 
-## Convert an older `router.json`
+## Convert an older file
 
-Router 1.1 kept the Jev settings in a `jev` section. The current version reads `classifiers.jev` instead and makes routing unavailable while a `jev` section remains. Run the migration command below on the file. It moves `jev.endpoint`, `jev.model`, and `jev.timeoutMs` to `classifiers.jev`, keeps everything else, and writes an exact-byte `router.json.v1.1.backup`. A file without a `jev` section needs no change.
-
-## Convert a v0.8 configuration
-
-The `router.json` converter changes only that file. It does not remove Claude Code gateway settings. Remove them before the first native session.
-
-A marketplace install keeps the plugin ID `router@alexei-led-claude-router`: update it and keep it enabled. If you load v1 from a checkout with `--plugin-dir` instead, disable the marketplace install so only one router loads. Set `CLAUDE_CONFIG_DIR` to the intended profile directory first:
+If Router says `router.json needs migration`, the file has v0.8 gateway keys or a 1.1 `jev` section. With Node.js 22 or later, run the script from the installed plugin:
 
 ```sh
-CLAUDE_CONFIG_DIR=/path/to/profile claude plugin disable router@alexei-led-claude-router --scope user
+node ~/.claude/plugins/cache/alexei-led-claude-router/router/<version>/scripts/migrate-config.mjs ~/.claude/router.json
 ```
 
-Then inspect that profile's `settings.json`. Remove the old `jev-router[1m]` model-picker row and any `model` or `env.ANTHROPIC_MODEL` value set to that alias. Remove `env.ANTHROPIC_BASE_URL` when it points to the router's loopback port. Clear `env.CLAUDE_CODE_GATEWAY_HINT_HEADERS`. Restore or remove a router-specific `statusLine` that points to the deleted script. Remove `env.ENABLE_TOOL_SEARCH` only if the old router setup added it and you do not need it for another reason. Preserve unrelated settings. Set the normal full baseline model, for example `claude-haiku-5-5`.
+It saves a backup beside the file (`.v0.8.backup` or `.v1.1.backup`), moves the settings to their current keys and removes the gateway keys. It stops without writing if a setting is invalid, a backup exists or the file is a symlink.
 
-No conversion is needed if you never created `router.json`. For an existing file, run the migration command that ships with the installed plugin:
-
-```sh
-node ~/.claude/plugins/cache/alexei-led-claude-router/router/1.2.0/scripts/migrate-config.mjs ~/.claude/router.json
-```
-
-Use the installed version in the path. From a checkout, run `node scripts/migrate-config.mjs ~/.claude/router.json`.
-
-Pass the file under your active profile instead when `CLAUDE_CONFIG_DIR` points elsewhere. The command validates the converted configuration before writing it and creates an exact-byte `router.json.v0.8.backup` for a v0.8 file, or `router.json.v1.1.backup` for a 1.1 file. It refuses to overwrite an existing backup and to write through a symlink; it writes the converted file beside the original and renames it into place. Route, model-price, cache, and policy overrides remain in the converted file.
-
-The converter removes old gateway and logging settings, request-feature fields, and model output caps. It moves `gateway.baselineTier` to top-level `baselineTier` and the `jev` section to `classifiers.jev`. It stops without writing when it finds an unsupported old field or invalid setting.
-
-Node.js 22 or later is needed only for this migration command and project development. Claude Code runs the Mod. Node is not a routing service.
+It does not change Claude Code's `settings.json`. If v0.8 gateway settings remain there, `/router` lists the entries to remove.

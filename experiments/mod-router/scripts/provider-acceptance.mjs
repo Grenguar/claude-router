@@ -241,7 +241,7 @@ async function runCase(root, url, { provider, profile, expectedHigh }) {
 }
 
 // This checks the real native handoff only. The Router's hold and next route require StopFailure delivery, which
-// the isolated CLI did not provide (docs/evaluation.md); test/failover-native.test.ts supplies that event explicitly.
+// the isolated CLI did not provide (docs/evaluation.md, "Compatibility checks"); test/failover-native.test.ts supplies that event explicitly.
 async function runNativeFallback(root, url) {
   const dir = join(root, 'native-fallback');
   const config = join(dir, 'home', '.claude');

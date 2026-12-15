@@ -214,7 +214,7 @@ A minor release that makes `auto` respect model and account holds, and lets it r
 - **Artificial Analysis evidence overlay:** `npm run evidence:aa` fetches the free Artificial Analysis API into a private `~/.config/claude-router/evidence.local.mjs` (mode 600, never committed, refreshed weekly by default), giving auto routing per-effort capability priors for the configured models. See [Model evidence](docs/evidence.md).
 - **Local evidence probe:** `npm run evidence:probe` measures the cells public benchmarks leave empty (per activity and demand tier) against the configured endpoint, with a dry-run plan, a spend budget and deterministic grading; probe values fill only cells the benchmark prior leaves unknown. See [Model evidence](docs/evidence.md#local-probe).
 - **Evidence-aware auto routing:** when `~/.config/claude-router/evidence.local.mjs` exists, auto routing reads its capability priors for configured models that declare none, and ranks candidates by the current turn's activity. `models.<alias>.capability` values may now be a number or a per-activity map; with `activityRouting: off`, the `default` column applies. A missing or malformed overlay is ignored.
-- **Evidence coverage and bundled data:** `npm run evidence:report` lists the cells the overlay fills, the unknown and low-confidence ones, and configured ids no entry matches; `npm run evidence:check` regenerates `lib/evidence.mjs` from the committed public snapshots and reports drift. The bundled values are not applied as defaults. See [Model evidence](docs/evidence.md#update-flow).
+- **Evidence coverage and bundled data:** `npm run evidence:report` lists the cells the overlay fills, the unknown and low-confidence ones, and configured ids no entry matches; `npm run evidence:check` regenerates `lib/evidence.mjs` from the committed public snapshots and reports drift. The bundled values are not applied as defaults. See [Model evidence](https://github.com/alexei-led/claude-router/blob/v1.29.0/docs/evidence.md#update-flow).
 
 ## 1.28.0 (2026-11-19)
 
@@ -360,9 +360,9 @@ Thanks to @spark2ignite for the native band and pane for the desktop app, VS Cod
 ### Added
 
 - Opt in to stateful main-turn routing with `routingEngine: "auto"`. The default `table` behavior is unchanged; opt-in `shadow` records proposals while the table routes. Auto evaluation and default cutover remain pending. See [configuration](docs/configuration.md#routing-engine).
-- Per-effort capability declarations guide auto and shadow. Anthropic seeds four balanced base-route pairs: Haiku 5.5 medium 0 and high 1; Opus 5.5 medium 2 and xhigh 3. These are user-derived policy judgments, not quality calibration. Other pairs and provider presets remain unknown. A supplied map replaces the preset; changing a model ID clears inherited capability. See [providers](docs/providers.md#capability-evidence).
-- Shadow collects bounded, text-free replay inputs. Traces exclude prompts, tool results, filesystem-path fields, classifier endpoints and credentials, but retain routing aliases and model IDs, including path-shaped IDs. `/router trace export` merges retained traces into JSON, overwriting the previous export and rolling over near 3 MiB. **Delete history** does not delete exported files. See [trace limits and privacy](docs/evaluation.md#replay-trace-recorder).
-- Offline replay from a checkout checks table fidelity before simulating auto. Coverage and exposure gates remain unavailable or not established; costs are conditional estimates, not savings or quality evidence. The recorded benchmark smoke checks harness mechanics on installed Router 1.23.1 only, not this checkout or an engine comparison. See [evaluation](docs/evaluation.md#offline-automatic-engine-replay).
+- Per-effort capability declarations guide auto and shadow. Anthropic seeds four balanced base-route pairs: Haiku 5.5 medium 0 and high 1; Opus 5.5 medium 2 and xhigh 3. These are user-derived policy judgments, not quality calibration. Other pairs and provider presets remain unknown. A supplied map replaces the preset; changing a model ID clears inherited capability. See [providers](https://github.com/alexei-led/claude-router/blob/v1.24.0/docs/providers.md#capability-evidence).
+- Shadow collects bounded, text-free replay inputs. Traces exclude prompts, tool results, filesystem-path fields, classifier endpoints and credentials, but retain routing aliases and model IDs, including path-shaped IDs. `/router trace export` merges retained traces into JSON, overwriting the previous export and rolling over near 3 MiB. **Delete history** does not delete exported files. See [trace limits and privacy](https://github.com/alexei-led/claude-router/blob/v1.24.0/docs/evaluation.md#replay-trace-recorder).
+- Offline replay from a checkout checks table fidelity before simulating auto. Coverage and exposure gates remain unavailable or not established; costs are conditional estimates, not savings or quality evidence. The recorded benchmark smoke checks harness mechanics on installed Router 1.23.1 only, not this checkout or an engine comparison. See [evaluation](https://github.com/alexei-led/claude-router/blob/v1.24.0/docs/evaluation.md#offline-automatic-engine-replay).
 
 ### Changed
 
@@ -421,7 +421,7 @@ No configuration migration is required. Restart the plugin session after updatin
 
 ### Changed
 
-- The docs say what transcripts show about an effort change on the same model: the cache was kept in 102 of 104 changes, which supports pricing an effort-only move as no cache write. On Claude Code 2.1.322 an effort changed inside a turn was not sent in 6 of 6 cases, so the band and the decision record can name an effort that did not run. Counts and limits: [What we do not know yet](docs/activity-routing.md#what-we-do-not-know-yet).
+- The docs say what transcripts show about an effort change on the same model: the cache was kept in 102 of 104 changes, which supports pricing an effort-only move as no cache write. On Claude Code 2.1.322 an effort changed inside a turn was not sent in 6 of 6 cases, so the band and the decision record can name an effort that did not run. Counts and limits: [What we do not know yet](https://github.com/alexei-led/claude-router/blob/v1.22.0/docs/activity-routing.md#what-we-do-not-know-yet).
 - The activity routing guide now says Sonnet 5.5 reads cached context at $0.10 per million tokens, half of Opus 5.5's $0.20, as it has since 1.21.0. Its 350K-token examples are recomputed: a move from Opus to Sonnet saves about $0.07 a request and takes about 22 requests to repay its cache write, and Sonnet to Haiku repays after about 9.
 
 ### Fixed
@@ -541,7 +541,7 @@ MiniMax, MiMo and Kimi gain built-in provider profiles alongside DeepSeek and z.
 - `mimo` defaults combine MiMo-V2.6-Flash and Pro. The router selects models without claiming undocumented effort levels; provider-default thinking stays on.
 - `kimi` defaults use Kimi-K3.1-Pro throughout the conversation, with low, high and max effort. They do not mix K2/K3 thinking histories.
 - Each profile includes activity and subagent routes, image/context metadata, API list prices and conservative cache accounting. [Provider tables](docs/providers.md#new-provider-modes) show every cost, balanced and quality combination.
-- [Research and experiments](docs/provider-experiments.md) record synthetic activity checks and native streaming tools. MiMo Flash's two format failures remain visible; no measured quality or savings guarantee is claimed.
+- [Research and experiments](https://github.com/alexei-led/claude-router/blob/v1.19.0/docs/provider-experiments.md) record synthetic activity checks and native streaming tools. MiMo Flash's two format failures remain visible; no measured quality or savings guarantee is claimed.
 
 ### Fixed
 
@@ -603,7 +603,7 @@ Routing stays within one configured endpoint. Subagents receive a model, not rou
 
 ## 1.16.0 (2026-10-28)
 
-Routing is now explainable after the fact, task notifications route as progress on the task they report on, and `cost` mode moves a hard task off Haiku. See [Routing decisions](docs/user-guide.md#routing-decisions) and [Changes during a task](docs/user-guide.md#changes-during-a-task).
+Routing is now explainable after the fact, task notifications route as progress on the task they report on, and `cost` mode moves a hard task off Haiku. See [Routing decisions](docs/user-guide.md#routing-decisions) and [Changes during a task](https://github.com/alexei-led/claude-router/blob/v1.16.0/docs/user-guide.md#changes-during-a-task).
 
 ### Added
 
@@ -633,7 +633,7 @@ Routing is now explainable after the fact, task notifications route as progress 
 
 ## 1.15.0 (2026-10-22)
 
-A routing mode trades cost against answer quality without new routes: `cost`, `balanced` (the default, unchanged) or `quality`. See [Routing modes](docs/routing-modes.md).
+A routing mode trades cost against answer quality without new routes: `cost`, `balanced` (the default, unchanged) or `quality`. See [Routing modes](https://github.com/alexei-led/claude-router/blob/v1.15.0/docs/routing-modes.md).
 
 ### Added
 
@@ -664,7 +664,7 @@ A routing mode trades cost against answer quality without new routes: `cost`, `b
 
 ## 1.14.0 (2026-10-14)
 
-Subagents now show which model each agent ran on, who picked it, and for which period. See [Understand usage and estimates](docs/user-guide.md#understand-usage-and-estimates).
+Subagents now show which model each agent ran on, who picked it, and for which period. See [Understand usage and estimates](https://github.com/alexei-led/claude-router/blob/v1.14.0/docs/user-guide.md#understand-usage-and-estimates).
 
 ### Changed
 
@@ -727,7 +727,7 @@ Router sends Clef Omni text only, not images, audio or video. Clef Omni has no a
 The route now follows the task while it runs, for the tier and the activity, in both directions. Before, a turn was
 routed once, from its prompt, and a continuation prompt could only keep the route. A team worker whose `/goal` brief
 read as `ops` ran on Haiku · high and kept it for 100+ requests of coding. See
-[Changes during a task](docs/user-guide.md#changes-during-a-task).
+[Changes during a task](https://github.com/alexei-led/claude-router/blob/v1.10.5/docs/user-guide.md#changes-during-a-task).
 
 ### Added
 
@@ -861,7 +861,7 @@ Activity routing is now on by default, with a new default matrix that uses Opus,
 
 ### Changed
 
-- Activity routing is on by default. At `low`, `code`, `debug`, `plan` and `review` run on Sonnet 5.5 at `high`; at `medium`, `ops` runs on Haiku 5.5 at `high`. Every other cell, and every turn without an activity, uses the base route, which is unchanged: `micro` Haiku 5.5 · `medium`, `low` Haiku 5.5 · `high`, `medium` Opus 5.5 · `medium`, `high` Opus 5.5 · `xhigh`. 1.6's Sonnet 5.5 · `medium` cells for `docs`, `explore` and `ops` are gone. [Activity routing](docs/activity-routing.md) gives the reason for each cell, from Anthropic's model cards and a list-price replay of real sessions; it does not measure answer quality.
+- Activity routing is on by default. At `low`, `code`, `debug`, `plan` and `review` run on Sonnet 5.5 at `high`; at `medium`, `ops` runs on Haiku 5.5 at `high`. Every other cell, and every turn without an activity, uses the base route, which is unchanged: `micro` Haiku 5.5 · `medium`, `low` Haiku 5.5 · `high`, `medium` Opus 5.5 · `medium`, `high` Opus 5.5 · `xhigh`. 1.6's Sonnet 5.5 · `medium` cells for `docs`, `explore` and `ops` are gone. [Activity routing](https://github.com/alexei-led/claude-router/blob/v1.7.0/docs/activity-routing.md) gives the reason for each cell, from Anthropic's model cards and a list-price replay of real sessions; it does not measure answer quality.
 - Haiku 5.5 is priced at 5x on every rate above 100,000 prompt tokens, as Anthropic lists it. Switch-tax estimates and comparisons for Haiku routes rise there, and a decision near its bar can change: for example, an effort-only `micro` → `low` upgrade at 400K tokens now waits. The new model field `longContext` (`above`, `multiplier`, or `null`) holds it.
 - The band has one routing control at a time. While routing is on, **Turn off** sits on the hover row next to the pins. While it is off, the first line reads `○ Routing off [ Turn on ] · every turn uses <model>`, and **Turn on** stays at any width. The pane header is one radio pair, `ROUTING [ ◉ on ] [ ○ off ]`; its hotkeys `o` and `f`, and the `/router` commands, are unchanged.
 - The Now tab's **Replies** count and the two-row band count a switch as a change of model or effort, so a move from Sonnet to Haiku inside `low` counts.
@@ -872,7 +872,7 @@ Activity routing is now on by default, with a new default matrix that uses Opus,
 - **Routing vs your model**, the Usage tab's first section: routed replies against the same tokens on your model (the session's model and effort before routing), for this session and since the last reset, at configured list prices. The difference splits into cheaper models, stronger than yours, and cache writes from switches. It reads `too early` under 10 routed replies. It is an estimate, not a bill: output length is held the same, on a Claude plan it stands for quota, and answer quality is not measured. The two-row band shows the session figure, such as `vs your model −22% (−$1.84, list prices)`, and `/router` without a pane prints one line with it.
 - **Activity threshold** (`policy.activityMass`) on the Routing tab under **POLICY**. Every activity-routing setting is now editable in the pane: the mode, each cell's model and effort, adding or removing a cell, and the threshold.
 - The Routing tab leads **ACTIVITIES** with the mode, and **OVERRIDES** says whether the overrides are in use and, if not, why.
-- [Activity routing](docs/activity-routing.md): what it does, the default matrix with its reasons, how to change any cell in `router.json` or the pane, and the limits of the estimates.
+- [Activity routing](https://github.com/alexei-led/claude-router/blob/v1.7.0/docs/activity-routing.md): what it does, the default matrix with its reasons, how to change any cell in `router.json` or the pane, and the limits of the estimates.
 
 ### Fixed
 

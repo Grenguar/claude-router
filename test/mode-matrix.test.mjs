@@ -161,7 +161,7 @@ test('a pin runs its tier’s configured route in every mode', async () => {
     }
 });
 
-test('docs/routing-modes.md shows the matrix the router makes (npm run docs:modes)', () => {
+test('docs/routing.md shows the matrix the router makes (npm run docs:modes)', () => {
   const text = readFileSync(DOC, 'utf8');
   assert.equal(text, withMatrix(text));
 });

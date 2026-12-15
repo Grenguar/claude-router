@@ -8,41 +8,58 @@ Router is a Claude Code Mod: hooks that choose the model and effort of each turn
 
 ## Set up and commands
 
-Needs Node 22 or newer (`engines`; CI runs 24.15.0) and `claude` on `PATH` for `validate`, `test:plugin` and `test:providers`. Run `npm run setup` once. It installs Biome and TypeScript into `tools/`. Never run `npm install` at the root: the plugin root keeps no lockfile, so Claude Code installs nothing with the plugin, and a test fails on a root lockfile.
+You need Node 22 or newer (CI runs 24.15.0), `claude` on `PATH`, and `gitleaks` for the git hooks.
 
-To run the router from a checkout, start Claude Code in it with the directory as a local plugin and the full Haiku baseline model. Load only one copy of the router in a session:
+1. Run `npm run setup` once per clone or worktree. It installs Biome and TypeScript into `tools/` and turns on the git hooks.
+2. Start Claude Code with the checkout as a plugin. Load only one copy of Router in a session:
 
-```sh
-claude --plugin-dir "$PWD" --model claude-haiku-5-5
+   ```sh
+   claude --plugin-dir "$PWD" --model claude-haiku-5-5
+   ```
+
+3. In Claude Code, run `/plugin configure router` and save your classifier key.
+
+Do not run `npm install` at the root. The root has no lockfile, so Claude Code installs no packages with the plugin. A test fails if a root lockfile appears.
+
+```mermaid
+flowchart LR
+  E["Edit"] --> T["npm test"]
+  T --> C["git commit<br/>Biome, ShellCheck, gitleaks"]
+  C --> P["git push<br/>npm run verify, gitleaks"]
+  P --> R["Pull request<br/>CI and PR rules"]
+  classDef stay fill:#f1f5f9,stroke:#64748b,color:#0f172a
+  classDef core fill:#ecfdf5,stroke:#059669,color:#064e3b
+  class E,T stay
+  class C,P,R core
 ```
 
-In Claude Code, run `/plugin configure router` and save your classifier key in the sensitive plugin option. The Mod adds its status band and `/router` pane; no status-line setup or gateway environment variables are needed. The [user guide](docs/user-guide.md) covers the controls.
+Every day:
 
-`npm run verify` runs the same checks as CI: `check`, `typecheck`, `test`, `pack:dry`, `validate` and `test:plugin`. `validate` and `test:plugin` load the Mod in the Claude Code engine, which refuses some faults that lint and unit tests miss. The pre-push hook runs it, so a push needs no separate run.
+| Command | What it does |
+| --- | --- |
+| `npm test` | Unit tests, 8 s limit each |
+| `npm run verify` | All of CI: `check`, `typecheck`, `test`, `pack:dry`, `validate`, `test:plugin`. Pre-push runs it |
+| `npm run check` | Biome lint and format. A warning fails |
+| `npm run format` | Rewrites the format |
+| `npm run typecheck` | `tsc` over `lib/` and `hooks/` |
+| `npm run validate` | `claude plugin validate` on both manifests |
+| `npm run test:plugin` | Engine tests, `test/*.test.ts`. The engine refuses some faults that unit tests miss |
+| `npm run pr:check` | The PR rules: a CHANGELOG line, and no version change |
 
-| Command                | What it checks                                                                          | When                          |
-| ---------------------- | --------------------------------------------------------------------------------------- | ----------------------------- |
-| `npm run setup`        | Installs Biome and TypeScript into `tools/` (`npm ci --prefix tools --ignore-scripts`) and sets `core.hooksPath` to `scripts/git-hooks` | Once per clone or worktree |
-| `npm run verify`       | Everything CI runs, in order; the pre-push hook runs it                                 | Before pushing                |
-| `npm run pr:check`     | CI's PR rules: a `lib/` or `hooks/` change adds a line under `## Unreleased`; only `release/*` sets the version | Before opening a PR |
-| `npm run check`        | Biome lint and format; a warning fails                                                  | Before every commit           |
-| `npm run typecheck`    | `tsc` over `lib/` and `hooks/`, `strictNullChecks`, `noUncheckedIndexedAccess`          | Before every commit           |
-| `npm test`             | Unit tests (`test/*.test.mjs`, `experiments/mod-router/scripts/*.test.mjs`), 8 s each   | While you work               |
-| `npm run test:ci`      | The same files with the CI reporter that annotates changed lines                        | Only to reproduce CI output   |
-| `npm run test:plugin`  | Engine tests: `test/*.test.ts` run only here, through `claude plugin test`              | Before pushing                |
-| `npm run validate`     | `claude plugin validate` on the plugin and marketplace manifests                        | Before pushing                |
-| `npm run format`       | Rewrites formatting with Biome                                                          | When `check` reports format   |
-| `npm run docs:images`  | Redraws `docs/*.svg` from the real renderers                                            | Only when the terminal UI changed |
-| `npm run docs:desktop-images` | Redraws `docs/images/*.png` (desktop, VS Code and mobile band and pane) through headless Chrome | Only when the graphical UI changed |
-| `npm run test:providers` | Real Claude Code and the Mod against a loopback Messages API; no credentials or paid calls | Before pushing a provider change |
-| `npm run docs:modes`   | Rewrites the matrix in `docs/routing-modes.md`; `npm test` fails when it is stale        | After a change to modes or default routes |
-| `npm run prices:check` | Compares `lib/prices.mjs` with each vendor's price page (`--write` rewrites it)          | When prices may have changed  |
-| `npm run probe:results` | Regenerates `lib/probe-results.mjs` from the activity probe results                     | After a probe run             |
-| `npm run pack:dry`     | `npm pack --dry-run`: what the package would ship                                       | Before pushing                |
+Only when the named thing changed:
 
-`scripts/git-hooks/` holds `pre-commit` (staged Biome, ShellCheck, gitleaks) and `pre-push` (`verify`, gitleaks, and a check that `tools/` matches `tools/package.json`). `npm run setup` turns them on; they need `gitleaks` installed. A failing hook names the fix; don't skip it with `--no-verify`, because CI runs the same checks.
+| Change | Run |
+| --- | --- |
+| Terminal UI | `npm run docs:images`, then commit `docs/*.svg` |
+| Desktop UI (`lib/ui/graphical/`, `lib/ui/model/`) | `npm run docs:desktop-images`, then commit `docs/images/*.png`. Needs Chrome (`CHROME` names the binary). ImageMagick shrinks the files |
+| Modes or default routes | `npm run docs:modes`. `npm test` fails when the matrix in `docs/routing.md` is stale |
+| A provider | `npm run test:providers`. Loopback API, no credentials, no paid calls |
+| Vendor prices | `npm run prices:check`. Add `-- --write` to update `lib/prices.mjs` |
+| Activity probe results | `npm run probe:results` |
 
-**Claude Code floor.** The minimum version is `MIN_CLAUDE_CODE` in `lib/config.mjs`, the one place it is written: tests and CI read it from there, so never repeat the number. CI installs exactly that build for `validate` and `test:plugin`. Never use an engine API that exists only in a newer build; `BACKLOG.md` lists what waits for a higher floor. `test:plugin` uses the `claude` on your `PATH`, so a green run on a newer build does not prove the floor.
+If a hook fails, it names the fix. Do not skip it with `--no-verify`, because CI runs the same checks.
+
+**Claude Code floor.** The minimum version is `MIN_CLAUDE_CODE` in `lib/config.mjs`, the one place it is written: tests and CI read it from there, so never repeat the number. CI installs exactly that build for `validate` and `test:plugin`. Never use an engine API that exists only in a newer build. `test:plugin` uses the `claude` on your `PATH`, so a green run on a newer build does not prove the floor.
 
 ## Architecture
 
@@ -54,7 +71,7 @@ hooks/native-router.mjs  ->  lib/*.mjs  ->  lib/ui/model/  ->  lib/ui/terminal/ 
 
 | You change                | Put it in                                                                                   |
 | ------------------------- | ------------------------------------------------------------------------------------------- |
-| A routing rule            | `lib/policy.mjs`, `lib/route.mjs`, `lib/activity.mjs`; docs in `docs/architecture.md`        |
+| A routing rule            | `lib/policy.mjs`, `lib/route.mjs`, `lib/activity.mjs`; docs in `docs/routing.md` and `docs/architecture.md` |
 | A config key              | `DEFAULTS` and validation in `lib/config.mjs`; document it in `docs/configuration.md`        |
 | A `/router` word          | One row in `lib/subcommands.mjs`, one `case` in `runSubcommand` in the hook                  |
 | A pane tab                | `lib/panel.mjs` tab table, a model in `lib/ui/model/`, a renderer in `terminal/` and `graphical/` |
@@ -106,8 +123,7 @@ Rules that keep the layers apart:
 - Branch from `main` (a `git worktree` is fine). One concern per PR; small commits with conventional prefixes (`fix:`, `feat:`, `docs:`, `test:`, `refactor:`) and a body that says why.
 - The pre-push hook runs `npm run verify`; `npm run pr:check` runs the PR rules below before you open the PR.
 - A user-visible change adds a line to `CHANGELOG.md` under `## Unreleased` (create it if absent), in the user's words; label the PR `skip-changelog` only when users cannot see the change. Don't bump the version: the maintainer cuts releases.
-- Update the docs your change makes stale: [user guide](docs/user-guide.md), [configuration](docs/configuration.md), [architecture](docs/architecture.md).
-- Run `npm run docs:images` only when the terminal UI changed, and commit the changed `docs/*.svg`. Run `npm run docs:desktop-images` only when the graphical UI changed (`lib/ui/graphical/`, `lib/ui/model/`), and commit the changed `docs/images/*.png`; it needs Chrome (`CHROME` names the binary) and ImageMagick to shrink the PNGs.
+- Update the docs your change makes stale: the table in [Where each fact lives](#where-each-fact-lives) names the owner of each fact.
 - `main` takes changes only through a PR, admins included, once the checks of `ci.yml` and `pr-rules.yml` pass; branch protection enforces this, not the git hooks. Fork PRs need a maintainer to approve the first CI run.
 
 ## Releases
@@ -116,19 +132,22 @@ The maintainer cuts releases; an agent prepares one only when asked. `npm run re
 
 Don't merge a content PR into `main` while a release PR from an older `main` is open.
 
-## Pointers
+## Where each fact lives
 
-Start with the [architecture](docs/architecture.md), then the [user guide](docs/user-guide.md) and [configuration](docs/configuration.md). Coding agents start with [AGENTS.md](AGENTS.md).
+Each doc has one reader and owns its facts. Update the owner and link to it from other docs. Do not copy the fact.
 
-- [User guide](docs/user-guide.md): install, use the controls, read the panel, and troubleshoot.
-- [Providers](docs/providers.md): provider names, router files, built-in defaults, and custom profiles.
-- [Configuration](docs/configuration.md): router-file settings, classifier keys, cache policies, and migrations.
-- [Architecture](docs/architecture.md): Mod event flow, state, safeguards, and runtime boundaries.
-- [Activity routing](docs/activity-routing.md): the default matrix by activity, why each cell, and how to change or turn it off.
-- [Routing modes](docs/routing-modes.md): `cost`, `balanced` and `quality`, where the mode comes from, and every decision per mode.
-- [Native router details](docs/native-router.md): panel semantics, tuning, and accepted limits.
-- [Automatic routing engine](docs/auto-engine.md): the opt-in `auto` engine's inputs, rules and limits.
-- [Model evidence](docs/evidence.md): benchmark data and probes behind the `auto` engine's capability map.
-- [Provider experiments](docs/provider-experiments.md): MiniMax, MiMo and Kimi evidence behind the default routes.
-- [Evaluation](docs/evaluation.md): limits, text-free trace export and replay, and the paired benchmark proposal.
-- [Changelog](CHANGELOG.md): user-visible changes by version.
+| Doc | Owns |
+| --- | --- |
+| [README](README.md) | What Router is, why to use it, how to install it |
+| [User guide](docs/user-guide.md) | Controls, band, pane, commands, troubleshooting |
+| [How routing works](docs/routing.md) | Tiers, activities, modes, engines, the default matrix |
+| [Configuration](docs/configuration.md) | Every setting, its default and its precedence |
+| [Providers](docs/providers.md) | Provider presets, model IDs, custom profiles |
+| [Model evidence](docs/evidence.md) | Where a model's capability rating comes from |
+| [Architecture](docs/architecture.md) | Event flow, modules, state, failure handling, cost rules |
+| [Auto engine](docs/auto-engine.md) | The algorithm of the `auto` engine |
+| [Evaluation](docs/evaluation.md) | What is measured, traces and replay |
+| [Recorded evidence](experiments/mod-router/README.md) | Probe and acceptance results |
+| [Plans](docs/plans) | Open work only. Delete a plan when its work ships |
+| [Backlog](BACKLOG.md) | Small ideas and known minor issues |
+| [Changelog](CHANGELOG.md) | User-visible changes by version |
