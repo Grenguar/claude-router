@@ -358,7 +358,7 @@ Other controls:
 
 | Control | Result |
 | --- | --- |
-| `/model <name>` | Select a model and turn routing off. The model picker, the SDK, an IDE and Remote Control do the same. Use `/router on` to return |
+| `/model <name>` | Select a model and turn routing off, also when the session already runs it. The model picker, the SDK, an IDE and Remote Control do the same when the model changes. Closing the picker or declining the switch leaves routing on. Use `/router on` to return |
 | **Turn on** and **Turn off** on the band | Same as `/router on` and `/router off` |
 | **On** and **Off** on the pane (`o`, `f`) | Same |
 | Pin on the band or the Now tab | Pin that tier for the next turn |

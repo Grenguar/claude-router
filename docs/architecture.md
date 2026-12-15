@@ -70,7 +70,7 @@ sequenceDiagram
 | `classic.StopFailure` | Classifies an API error and holds a model or an account |
 | `session.compact` | Resets the history evidence after a committed main compaction |
 | `session.end` | Flushes counts and traces |
-| `/model`, `config.set`, `classic.PostModelSwitch` | Turns routing off after a person selects a model |
+| `/model`, `config.set`, `classic.PostModelSwitch` | Turns routing off after a person selects a model. `/model` alone does so only when it names the running model, as that raises no switch |
 | `ui.render` | Draws the band, pane, route line, footer label and spinner text |
 
 A turn is classified once, at its first step. Later steps reuse the decision. Every `reviewEveryRequests` requests, a background review asks again, and no step waits for it.
@@ -326,7 +326,7 @@ stateDiagram-v2
 - **Start rule.** A saved mode wins. Otherwise routing starts on if a tier route runs the session model. An activity override also counts when activity routing is on. With `auto`, any model in the catalog counts.
 - **`/clear`** starts a new session ID with routing on. No `session.start` fires, so the start rule does not run.
 - **Unavailable** means an old Claude Code version, v0.8 gateway settings or a router file that does not load. Every request passes unchanged.
-- **Model switch by Claude Code.** A `PostModelSwitch` with source `auto` or `resume`, and a `/model` run by a plugin, leave routing on.
+- **Model switch by Claude Code.** A `PostModelSwitch` with source `auto` or `resume`, and a `/model` run by a plugin, leave routing on. So does a `/model` the person cancels, which raises no `PostModelSwitch`.
 
 [Change routing](user-guide.md#change-routing) covers the controls.
 

@@ -14,6 +14,7 @@ import {
   start,
   step,
   substituted,
+  switchModel,
   TINY_ROUTER,
   texts,
 } from './harness.mjs';
@@ -506,8 +507,7 @@ test('a /model change before routing starts replaces the seeded route, so Auto d
   h.model(fable);
   await start(h);
   await drain(h.step({ ...step, model: fable, effort: 'xhigh' }));
-  h.model(step.model);
-  await h.event('command.run', { command: 'model', origin: { kind: 'user' } });
+  await switchModel(h, step.model);
   await drain(h.step({ ...step, turnId: 't2' }));
   await h.event('command.run', { command: 'router', args: 'on' });
   await drain(h.step({ ...step, turnId: 't3' }));
@@ -542,6 +542,60 @@ for (const [source, mode] of [
   });
 }
 
+for (const [name, args] of [
+  ['a picker closed with Esc', ''],
+  ['a /model <name> the person did not confirm', 'opus'],
+  ['/model help', 'help'],
+])
+  test(`${name} leaves routing on`, async () => {
+    const h = harness();
+    await start(h);
+    await h.event('command.run', { command: 'model', origin: { kind: 'composer' }, args });
+    assert.equal(h.view().mode, 'auto');
+    assert.equal(h.preferences.get('mode:s1'), undefined);
+  });
+
+for (const args of ['haiku', ' Haiku ', step.model])
+  test(`/model ${JSON.stringify(args)} on that model turns routing off, though the engine reports no switch`, async () => {
+    const h = harness();
+    await start(h);
+    await h.event('command.run', { command: 'model', origin: { kind: 'composer' }, args });
+    assert.equal(h.view().mode, 'manual');
+    assert.equal(h.view().nativeModel, step.model);
+  });
+
+test('/model with a gateway id in any case turns routing off on that model, and runs when the model cannot be read', async () => {
+  const h = harness();
+  await start(h);
+  h.model('zai-org/GLM-5.3');
+  await h.event('command.run', { command: 'model', origin: { kind: 'composer' }, args: 'zai-org/GLM-5.3' });
+  assert.equal(h.view().mode, 'manual');
+  const unread = harness();
+  await start(unread);
+  unread.model(undefined);
+  await unread.event('command.run', { command: 'model', origin: { kind: 'composer' }, args: 'opus' });
+  assert.equal(unread.view().mode, 'auto');
+});
+
+test('a confirmed /model <name> turns routing off and shows the new model before the session reports it', async () => {
+  const h = harness();
+  await start(h);
+  await h.event('command.run', { command: 'model', origin: { kind: 'composer' }, args: 'opus' });
+  await h.event('classic.PostModelSwitch', modelSwitch('command'));
+  assert.equal(h.view().mode, 'manual');
+  assert.equal(h.view().reason, 'model selected manually');
+  assert.equal(h.view().nativeModel, 'claude-opus-5-5');
+});
+
+test('a plugin-run /model after one the person cancelled stays Auto', async () => {
+  const h = harness();
+  await start(h);
+  await h.event('command.run', { command: 'model', origin: { kind: 'composer' }, args: 'opus' });
+  await h.event('command.run', { command: 'model', origin: { kind: 'plugin' }, args: 'opus' });
+  await h.event('classic.PostModelSwitch', modelSwitch('command'));
+  assert.equal(h.view().mode, 'auto');
+});
+
 test('a plugin-run /model stays Auto though the engine reports the switch as a command', async () => {
   const h = harness();
   await start(h);
@@ -554,8 +608,7 @@ test('a plugin-run /model stays Auto though the engine reports the switch as a c
 test('clear after a manual /model choice on a non-baseline model starts Auto', async () => {
   const h = harness();
   await start(h);
-  h.model('claude-opus-5-5');
-  await h.event('command.run', { command: 'model', origin: { kind: 'user' } });
+  await switchModel(h, 'claude-opus-5-5');
   assert.equal(h.preferences.get('mode:s1'), 'manual');
   await h.event('session.end', { reason: 'clear' });
   h.clear('s2');

@@ -3,7 +3,7 @@ import test from 'node:test';
 import { autoCatalogKey } from '../lib/auto-route.mjs';
 import { loadConfig } from '../lib/config.mjs';
 import { readDecisions } from '../lib/decisions.mjs';
-import { answering, CONFIG, drain, harness, JEV_KEY, start, step } from './harness.mjs';
+import { answering, CONFIG, drain, harness, JEV_KEY, start, step, switchModel } from './harness.mjs';
 import { assistant, jevResponse, toolResult, user } from './helpers.mjs';
 
 function setup(config = {}) {
@@ -886,7 +886,7 @@ test('native fallback and manual exact model/effort remain outside auto selectio
   await drain(h.step(fallback));
   assert.deepEqual(h.requests[1], fallback);
   assert.equal(h.view().reason, 'native-fallback');
-  await h.event('command.run', { command: 'model', origin: { kind: 'user' }, args: 'sonnet' });
+  await switchModel(h, 'claude-sonnet-5-5');
   const manual = { ...fallback, turnId: 'manual', index: 0 };
   await drain(h.step(manual));
   assert.deepEqual(h.requests[2], manual);
