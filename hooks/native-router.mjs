@@ -386,7 +386,8 @@ function createRouter(options) {
     afterDown: null,
     // Counts every switch to routing off; a turn compares it with its own start to see routing went off meanwhile.
     offSwitches: 0,
-    // Whether a person, not a plugin, ran the last `/model`: whose a 'command' model switch is.
+    // Whether a person, not a plugin, ran the last `/model`: whose the next 'command' model switch is. A cancel raises
+    // no event, so one leaves it set until a switch, a plugin's model change or a new session.
     modelTyped: false,
     // Each turn's routed replies (replyEntry) until turn.complete adds them to the session's usage record.
     turnUsage: new Map(),
@@ -3160,7 +3161,6 @@ async function recordFinishedTurn($, router, turn, interrupted) {
   const before = held?.sessionId === turn.sessionId ? held.watch : null;
   const down = advanceDown(before, {
     ...turn,
-    fallback: turn.fallback || !turn.sent,
     interrupted,
     off,
   });
@@ -4072,7 +4072,7 @@ function routedRequest(e, decision) {
 function rememberDispatch(router, turnId, request) {
   const turn = router.turnActivities.get(turnId);
   if (!turn) return;
-  if (request) turn.sent = true;
+  turn.sent = true;
   turn.lastRoute = request ? `${request.model}@${request.effort ?? 'session'}` : null;
 }
 
@@ -4599,10 +4599,13 @@ const MODEL_SELECTED_MANUALLY = 'model selected manually';
 const MAX_RERUNS = 2;
 const MANUAL_SWITCH_SOURCES = new Set(['picker', 'sdk']);
 
-// Whether `/model <name>` names the model the session runs: its full id, or its family as Claude Code's alias for it.
+// Whether `/model <name>` names the model the session runs: its full id, or Claude Code's alias for it, the family's
+// name with an optional `[1m]`. The alias is the family's current model, so an older one is not named by it.
 function namesModel(name, id) {
   const [typed, running] = [name, id].map((one) => (one ?? '').trim().toLowerCase());
-  return typed !== '' && [running, running.replace(/^claude-([a-z]+)-[\d-]+/, '$1')].includes(typed);
+  const [family, long = ''] = typed.split(/(?=\[1m\]$)/);
+  const current = Object.hasOwn(DEFAULTS.models, family) ? `${DEFAULTS.models[family].id}${long}` : null;
+  return typed !== '' && (typed === running || current === running.replace(/-\d{8}(?=$|\[)/, ''));
 }
 
 // A person chose the session's model: routing turns off and keeps it. `model` is the one a switch event names, which
@@ -4610,23 +4613,25 @@ function namesModel(name, id) {
 async function keepChosenModel($, router, reason, model = /** @type {string | undefined} */ (undefined)) {
   let saved = /** @type {Promise<boolean> | null} */ (null);
   const sessionId = router.afterDown || router.turnActivities.size ? await $.session.id().catch(() => null) : null;
-  const held = router.afterDown;
-  // A cheaper move is watched from its turn's end. During that turn the switch is already the move's outcome, and it
-  // replaces an older watch, as the turn's end would.
-  const turn = router.turnActivities.get(router.mainTurnId);
-  const { after, moved } =
-    turn?.sessionId === sessionId
-      ? advanceDown(null, {
-          ...turn,
-          fallback: turn.fallback || !turn.sent,
-          off: turn.offSwitches !== router.offSwitches,
-        })
-      : { after: null, moved: false };
-  const watch = after ?? (held?.sessionId === sessionId ? held.watch : null);
-  if (sessionId && watch) {
-    const { event } = advanceDown(watch, { modelSwitch: true });
+  const held = router.afterDown?.sessionId === sessionId ? router.afterDown.watch : null;
+  const running = router.turnActivities.get(router.mainTurnId);
+  const turn = running?.sent && running.sessionId === sessionId ? running : null;
+  // A turn that sent a request moves the watch on first, as its end would: it can have made the cheaper move itself,
+  // left the watched route, or settled the watch. The switch is the outcome of a move still watched then.
+  const {
+    after,
+    event: settled,
+    moved,
+  } = turn
+    ? advanceDown(held, {
+        ...turn,
+        off: turn.offSwitches !== router.offSwitches,
+      })
+    : { after: held, event: null, moved: false };
+  const event = after ? advanceDown(after, { modelSwitch: true }).event : settled;
+  if (sessionId && event) {
     router.afterDown = null;
-    if (moved) turn.after = event;
+    if (turn) turn.after = event;
     saved = addToLedger(
       $,
       router,
@@ -5044,6 +5049,7 @@ async function completeTurn($, router, e) {
 
 // A session start loads router.json again, a failed load included, and toasts when routing is unavailable.
 async function startSession($, router, e) {
+  router.modelTyped = false;
   router.trace = null;
   router.traceOperations.clear();
   router.lastRoute = null;
@@ -5097,6 +5103,7 @@ export function register(on, options) {
   on('command.run', { command: 'model' }, ($, e, next) => modelCommand($, router, e, next));
 
   on('config.set', { key: 'model' }, async ($, e, next) => {
+    if (e.origin.kind === 'plugin') router.modelTyped = false;
     const result = await next(e);
     if (!result.deny && e.origin.kind !== 'plugin') await keepChosenModel($, router);
     return result;
@@ -5106,8 +5113,11 @@ export function register(on, options) {
   // own /model is a 'command' too. 'auto' and 'resume' are no one's choice.
   on('classic.PostModelSwitch', async ($, e, next) => {
     const result = await next(e);
-    if (MANUAL_SWITCH_SOURCES.has(e.source) || (e.source === 'command' && router.modelTyped))
+    const chosen = MANUAL_SWITCH_SOURCES.has(e.source) || (e.source === 'command' && router.modelTyped);
+    if (chosen) {
+      router.modelTyped = false;
       await keepChosenModel($, router, MODEL_SELECTED_MANUALLY, e.to_model);
+    }
     return result;
   });
 

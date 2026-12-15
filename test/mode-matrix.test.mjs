@@ -107,9 +107,9 @@ function invariants(config, rows, expectedDiffering) {
   const effort = (d) => EFFORTS.indexOf(d.route.effort);
   // -1 cheaper, 0 same, 1 dearer: by price per turn, then by effort on the same model.
   const order = (a, b) =>
-    cheaperPerTurn(spec(a), spec(b))
+    cheaperPerTurn(config, spec(a), spec(b))
       ? -1
-      : cheaperPerTurn(spec(b), spec(a))
+      : cheaperPerTurn(config, spec(b), spec(a))
         ? 1
         : a.route.model === b.route.model
           ? Math.sign(effort(a) - effort(b))

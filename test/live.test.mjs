@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buttonAt, main, promptText, settled } from '../scripts/live.mjs';
+import { buttonAt, main, promptText, settled, working } from '../scripts/live.mjs';
 
 const BORDER = '─'.repeat(20);
 
@@ -30,6 +30,12 @@ test('only the events that Router from this checkout handled are counted', () =>
     'hooks module router@inline turn.start settled in 2ms',
   ].join('\n');
   assert.equal(settled(log, 'turn.complete'), 1);
+});
+
+test('a turn still works while its spinner counts, whatever its subagents finished', () => {
+  assert.equal(working('⏺ Explore(find it)\n✢ Metamorphosing… (4s · ↓ 90 tokens)\n❯ '), true);
+  assert.equal(working('✳ Philosophizing… (1m 12s · ↓ 91 tokens)\n❯ '), true);
+  assert.equal(working('⏺ Done\n✻ Cooked for 43s · done 10:47 AM\n❯ '), false);
 });
 
 test('an unknown step prints the usage and starts nothing', async () => {

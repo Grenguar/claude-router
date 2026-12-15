@@ -431,7 +431,7 @@ To switch, select a row on the **Classifier** tab. It saves a project override a
 
 The deadline choices are 500, 1,000, 1,500, 3,000 and 5,000 ms. It covers the whole advice attempt including a retry. Each classifier keeps its own.
 
-Give a Cloudflare token Workers AI permissions only. The policy thresholds were tuned against Jev's probabilities. Another classifier can place the same prompt differently, so watch **Classifier support** on the band for a few sessions before you rely on it. For what is sent, see [Request flow](architecture.md#request-flow).
+Give a Cloudflare token Workers AI permissions only. The policy thresholds are starting values, not tuned on data, and classifiers can place the same prompt differently. After a switch, watch **Classifier support** on the band for a few sessions before you rely on it. For what is sent, see [Request flow](architecture.md#request-flow).
 
 ### When the classifier gives no advice
 

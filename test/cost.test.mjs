@@ -201,7 +201,7 @@ test('context estimate uses both the previous output and the current measurement
   assert.equal(native.nextContextTokens({}), 0);
 });
 
-test('a model is cheaper per turn by its cache-read price, then by its input price', () => {
+test('a model is cheaper per turn by the price of a repeated prompt, then by its input price', () => {
   const m = (input, cacheRead) => ({ input, cacheRead });
   for (const [name, a, b, expected] of [
     ['lower cache read, higher input', m(0.255, 0.0051), m(0.12, 0.0232), true],
@@ -210,7 +210,12 @@ test('a model is cheaper per turn by its cache-read price, then by its input pri
     ['equal cache read, equal input', m(2, 0.1), m(2, 0.1), false],
     ['equal cache read, higher input', m(2, 0.1), m(1, 0.1), false],
   ])
-    assert.equal(native.cheaperPerTurn(a, b), expected, name);
+    assert.equal(native.cheaperPerTurn(DEFAULTS, a, b), expected, name);
+  // A model that caches nothing pays the input price for the whole prompt on every turn.
+  const { flash, opus } = MIXED.models;
+  assert.equal(native.cheaperPerTurn(MIXED, flash, opus), true);
+  assert.equal(native.cheaperPerTurn(UNCACHED_FLASH, flash, opus), false);
+  assert.equal(native.cheaperPerTurn(UNCACHED_FLASH, opus, flash), true);
 });
 
 // Claude on an explicit cache beside a model whose provider caches on its own, as behind one proxy.
@@ -232,6 +237,10 @@ const MIXED = loadConfig({
 });
 const FLASH = { model: 'flash', effort: 'low' };
 const OPUS = { model: 'opus', effort: 'medium' };
+const UNCACHED_FLASH = {
+  ...MIXED,
+  models: { ...MIXED.models, flash: { ...MIXED.models.flash, cache: { mode: 'disabled' } } },
+};
 
 test('a model’s own cache policy prices it, and the other models keep the profile’s', () => {
   const empty = { models: {}, effort: 'high' };
@@ -282,9 +291,32 @@ test('a mixed switch compares the warm incumbent with one miss, then reads on bo
   near(economics.nextTurnUsd, 0.03 - 0.02);
   near(economics.laterTurnUsd, 0.0006 - 0.02);
   assert.equal(economics.paybackTurns, 1);
+  // The other way, the automatic side can be warm on the first turn.
+  const back = native.switchEconomics(MIXED, OPUS, FLASH, warm, now);
+  near(back.laterTurnUsd, 0.02 - 0.0006);
   // Two automatic caches still give no payback: neither side's hits are known.
   const automatic = { ...MIXED, cache: { ...MIXED.cache, mode: 'automatic' } };
   assert.equal(native.switchEconomics(automatic, FLASH, OPUS, warm, now), null);
+});
+
+test('a switch to or from a model that caches nothing repeats its whole input on every later turn', () => {
+  const tokens = 100_000;
+  const facts = {
+    effort: 'medium',
+    lastRequest: { tokens, outputTokens: 0 },
+    models: { 'claude-opus-5-5': { prefixTokens: tokens, lastAt: now } },
+  };
+  const down = native.switchEconomics(UNCACHED_FLASH, FLASH, OPUS, facts, now);
+  near(down.nextTurnUsd, 0.03 - 0.02);
+  near(down.laterTurnUsd, 0.03 - 0.02);
+  assert.equal(down.paybackTurns, null);
+  near(native.downgradeTaxUsd(UNCACHED_FLASH, FLASH, OPUS, facts, now, 5), 0.05);
+  near(native.switchEconomics(UNCACHED_FLASH, OPUS, FLASH, facts, now).laterTurnUsd, 0.02 - 0.03);
+  const off = { ...MIXED.cache, mode: 'disabled' };
+  const both = { ...UNCACHED_FLASH, cache: off };
+  near(native.switchEconomics(both, FLASH, OPUS, facts, now).laterTurnUsd, 0.03 - 0.4);
+  const automatic = { ...UNCACHED_FLASH, cache: { ...off, mode: 'automatic' } };
+  near(native.switchEconomics(automatic, FLASH, OPUS, facts, now).laterTurnUsd, 0.03 - 0.02);
 });
 
 test('the cold-write cap uses the write price of the model’s own cache', () => {

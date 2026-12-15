@@ -72,16 +72,51 @@ test('a model switch during the cheaper move turn counts the move and the overri
   assert.deepEqual(h.preferences.get('activity:metrics:v1:s1').afterDown, counts);
 });
 
+// Runs `fn` once, after the next turn's route is chosen and before its request goes out: the view turns to `routed`
+// then, and still says so from the turn before until this one starts to classify.
+function beforeRequest(h, fn) {
+  const { set } = h.$.state;
+  const sent = h.requests.length;
+  const ran = { count: 0 };
+  let phase = h.view()?.phase;
+  h.$.state.set = async (ref, value, options) => {
+    const result = await set(ref, value, options);
+    const chosen = value?.phase === 'routed' && phase !== 'routed';
+    phase = value?.phase ?? phase;
+    if (chosen && ran.count === 0) {
+      ran.count += 1;
+      assert.equal(h.requests.length, sent);
+      await fn();
+    }
+    return result;
+  };
+  return ran;
+}
+
 test('a model switch before the cheaper route was sent is no override', async () => {
   const h = harness(JEV_KEY);
   h.model('claude-opus-5-5');
   answering(h, jevResponse('low', LOW));
   await h.event('session.start', { cwd: '/fixture' });
-  await h.event('turn.start', { turnId: 'move', text: 'Next.' });
-  h.model('claude-sonnet-5-5');
-  await h.event('classic.PostModelSwitch', { source: 'picker' });
-  await h.event('turn.complete', { turnId: 'move' });
-  assert.equal(h.preferences.get('activity:metrics:v1:s1'), undefined);
+  const ran = beforeRequest(h, () => h.event('classic.PostModelSwitch', { source: 'picker' }));
+  await turn(h, 'move', 'claude-opus-5-5');
+  assert.equal(ran.count, 1);
+  const counts = h.preferences.get('activity:metrics:v1:s1')?.afterDown ?? { moves: 0, overridden: 0 };
+  assert.deepEqual([counts.moves, counts.overridden], [0, 0]);
+});
+
+test('a model switch before the next turn’s request overrides the cheaper move of the turn before', async () => {
+  const h = harness(JEV_KEY);
+  h.files.set(CONFIG, JSON.stringify({ activityRouting: 'off' }));
+  h.model('claude-opus-5-5');
+  answering(h, jevResponse('low', LOW), jevResponse('low', LOW));
+  await h.event('session.start', { cwd: '/fixture' });
+  await turn(h, 't1', 'claude-opus-5-5');
+  const ran = beforeRequest(h, () => h.event('classic.PostModelSwitch', { source: 'picker' }));
+  await turn(h, 't2', 'claude-opus-5-5');
+  assert.equal(ran.count, 1);
+  const { moves, overridden } = h.preferences.get('activity:metrics:v1:s1').afterDown;
+  assert.deepEqual([moves, overridden], [1, 1]);
 });
 
 test('Delete history in another session between a move and its override leaves no override without a move', async () => {
@@ -119,8 +154,15 @@ test('a model switch during a watch counts once without adding a decision row', 
   assert.deepEqual(h.preferences.get('decisions:v1:s1').rows, rows);
 });
 
-for (const isAborted of [false, true]) {
-  test(`an observed move up ends the watch when the turn ${isAborted ? 'is interrupted' : 'finishes'}`, async () => {
+for (const [
+  name,
+  { isAborted = false, early = false },
+] of /** @type {[string, { isAborted?: boolean, early?: boolean }][]} */ ([
+  ['finishes', {}],
+  ['is interrupted', { isAborted: true }],
+  ['still runs at the model switch', { early: true }],
+])) {
+  test(`an observed move up ends the watch when the turn ${name}`, async () => {
     const model = 'claude-sonnet-5-5';
     const h = harness(JEV_KEY);
     h.files.set(CONFIG, JSON.stringify({ activities: { ops: { low: { model: 'haiku', effort: 'medium' } } } }));
@@ -140,8 +182,9 @@ for (const isAborted of [false, true]) {
     await drain(h.step({ ...step, turnId, model, index: 1, messageCount: 3 }));
     assert.equal(h.loop().decision.reason, 'activity-up');
     assert.equal(h.requests.at(-1).model, model);
+    if (early) await h.event('classic.PostModelSwitch', { source: 'sdk' });
     await h.event('turn.complete', { turnId, isAborted });
-    await h.event('classic.PostModelSwitch', { source: 'sdk' });
+    if (!early) await h.event('classic.PostModelSwitch', { source: 'sdk' });
     assert.deepEqual(h.preferences.get('activity:metrics:v1:s1').afterDown, {
       moves: 1,
       escalated: 0,
