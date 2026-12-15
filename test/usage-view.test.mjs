@@ -310,6 +310,15 @@ test('what is worth a look links to the tab that changes it, and never names a m
   assert.ok(!lines({ usageSession: OTHER }).some((line) => line.startsWith('WORTH A LOOK')));
 });
 
+test('Delete history and its question sit under the scope, where a short pane still shows them', () => {
+  const at = (props, text) => lines(props).findIndex((line) => line.includes(text));
+  const scope = at({}, 'this session · ');
+  assert.ok(scope > 0);
+  assert.equal(at({}, '[ Delete history ]'), scope + 1);
+  assert.equal(at({ confirmDelete: true }, '[ Delete ] [ Keep ]'), scope + 1);
+  assert.equal(lines().filter((line) => line.includes('Delete history')).length, 1);
+});
+
 test('Delete history asks once more before every session’s records go', () => {
   const { calls, actions } = recorder();
   const ask = controls(render({}, { actions })).find((c) => c.key === 'delete-history');

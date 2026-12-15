@@ -57,6 +57,7 @@ Box flexDirection="column"
       "this session · your model "
     Text
       "no response yet"
+  Button dimColor=true key="delete-history" label="Delete history"
   Text
     " "
   Text dimColor=true
@@ -78,6 +79,3 @@ Box flexDirection="column"
     "  not invoices or measured quota savings"
   Text dimColor=true
     "  answer quality not measured"
-  Text
-    " "
-  Button dimColor=true key="delete-history" label="Delete history"

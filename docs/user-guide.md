@@ -270,7 +270,7 @@ See [Choose the classifier](#choose-the-classifier) to switch.
   <img src="images/desktop-pane-usage-light.png" alt="The Usage tab over 7 days: period buttons, a summary table of cost against unrouted, a cost trend, a breakdown by activity, a worth-a-look note with a Routes button, a subagents section and Delete history." width="560">
 </picture>
 
-The tab reads top down: period, summary, trend, breakdown, worth a look, subagents, about these numbers, **Delete history**. See [Compare routing with no routing](#compare-routing-with-no-routing).
+The tab reads top down: period, summary, trend, breakdown, worth a look, subagents, about these numbers, **Delete history**. In a terminal **Delete history** is under the period, so a short pane still shows it. See [Compare routing with no routing](#compare-routing-with-no-routing).
 
 ### Save and undo changes
 

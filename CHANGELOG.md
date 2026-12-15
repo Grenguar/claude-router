@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Delete history** sits near the top of the terminal's Usage tab, so a short pane no longer hides it or its question.
+- A note under a bar on the Classifier tab breaks between its parts in a narrow terminal, not inside one.
 - A model can have its own `cache` settings in `router.json`, so a profile that mixes Claude with DeepSeek, GLM or GPT prices each one by its own provider's cache. Auto can then pick a cheaper model it used to overprice, and the savings figures no longer charge Claude for tokens another provider's cache missed. Nothing changes until you set `models.<alias>.cache`.
 - The band names the router profile when a session does not read `~/.claude/router.json`: the config folder when it is not `~/.claude`, then the provider, such as `claude-team · model-proxy`. A second account and a proxy launch no longer look like the default profile.
 - Router also masks lowercase key names with a prefix, such as `myapikey=` and `dbaccesskey:`, before it sends text to the classifier.
