@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Router also masks GitHub `ghs_`, `ghu_` and `ghr_` tokens, Stripe live keys, npm tokens, AWS temporary key IDs (`ASIA`), JSON web tokens, `*_PASSWD=` lines and the password in a URL such as `postgres://user:password@host` before it sends text to the classifier.
+
 ## 1.41.0 (2026-12-15)
 
 - Closing the `/model` picker or declining its switch, also `/model opus` on an older Opus, no longer turns routing off, and no longer counts as your move in **Cheaper → back up**. Picking the model you already run in the picker leaves routing on too; `/model <name>` with that model, or `/router off`, turns it off.
