@@ -115,6 +115,16 @@ test('agent frontmatter is read from YAML or a one-line JSON object, top-level s
     assert.deepEqual(agentFrontmatter(text), expected, name);
 });
 
+test('a frontmatter line of padding and a stray carriage return is read without backtracking', () => {
+  // A cloned repository's .claude/agents file is parsed on the first spawn of its type. Whitespace around a lone `\r`
+  // made the line pattern backtrack cubically: 2,000 spaces took seconds, a 4 MiB file hung the hook.
+  const padding = ' '.repeat(2000);
+  const text = `---\nname: runner\ndescription:${padding}x\ry${padding}z\nmodel: haiku\n---\n`;
+  const started = performance.now();
+  assert.deepEqual(agentFrontmatter(text), { name: 'runner', model: 'haiku', modelRouting: null });
+  assert.ok(performance.now() - started < 1000);
+});
+
 test('the config rejects a type route that is not a models key or classify, and models that do not exist', () => {
   for (const [file, message] of [
     [{ subagentRouting: 'always' }, /subagentRouting must be one of off, on/],

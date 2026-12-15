@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- An agent file in a project's `.claude/agents` whose frontmatter pads a line with whitespace around a stray carriage return no longer stalls subagent routing. Router read such a line in time that grew with the cube of its length, so a cloned repository could hang the spawn of an agent for minutes.
+
 ## 1.41.0 (2026-12-15)
 
 - Closing the `/model` picker or declining its switch, also `/model opus` on an older Opus, no longer turns routing off, and no longer counts as your move in **Cheaper → back up**. Picking the model you already run in the picker leaves routing on too; `/model <name>` with that model, or `/router off`, turns it off.
