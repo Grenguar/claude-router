@@ -146,6 +146,8 @@ Limits:
 | [Phase-clarification variant](../experiments/adaptive/phase-manifest.md) | Not measured. No classifier responses exist. No instruction change was promoted     |
 | Offline policy comparison (below)                          | Mechanical fixtures only                                                                          |
 
+The results of the first two checks are not checked in.
+
 `node --env-file=/path/to/private.env test/goal-phase-live.mjs --live` runs a billed synthetic check. CI does not run it. Offline tests cover the request, parser, effective route and hook lifecycle.
 
 The comparison runner compares policies on three synthetic catalogs with four requests each. It imports local `lib/*.mjs` and makes no provider or classifier calls. The baseline must be a checkout of commit `0ede690`. The candidate is your checkout.
