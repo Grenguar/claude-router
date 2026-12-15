@@ -265,6 +265,9 @@ Save this as `model-proxy-router.json` in your Claude Code configuration directo
       "input": 0.3,
       "output": 1.2,
       "cacheRead": 0.006,
+      "cache": {
+        "mode": "automatic"
+      },
       "contextWindow": 1000000,
       "billing": "credits",
       "efforts": [
@@ -313,7 +316,17 @@ Save this as `model-proxy-router.json` in your Claude Code configuration directo
   "activityRouting": "off",
   "subagentRouting": "off",
   "cache": {
-    "mode": "disabled"
+    "mode": "explicit",
+    "effortScope": "auto",
+    "writeMultiplier": {
+      "5m": 1.25,
+      "1h": 2
+    },
+    "ttlMs": {
+      "5m": 300000,
+      "1h": 3600000
+    },
+    "warmMarginMs": 30000
   }
 }
 ```
@@ -321,8 +334,9 @@ Save this as `model-proxy-router.json` in your Claude Code configuration directo
 Low tiers use DeepSeek at low effort, medium uses high effort, and high uses Opus at xhigh. These are starting routes, not quality rankings.
 
 - Prices are API list-price estimates, not subscription charges. DeepSeek values are peak prices. The `offPeak` rule in [`lib/prices.mjs`](../lib/prices.mjs) prices its off-peak hours at half.
-- Activity routing, subagent routing and cache-cost accounting are off. Upstream caching stays active.
-- To count cache costs, use the Claude cache values for the profile and `"cache": { "mode": "automatic" }` on the `deepseek` model. See [Cache behavior](configuration.md#cache-behavior).
+- Activity routing and subagent routing are off.
+- The `cache` block prices Claude's cache. DeepSeek caches on its own and charges nothing extra for a write, so the `deepseek` model sets `"mode": "automatic"`. Do the same for every model that is not Claude. This needs Router 1.41 or later. See [Cache behavior](configuration.md#cache-behavior).
+- Launch on Opus to see what routing saves. Router shows no saving against a model with an automatic cache, because it cannot know which of that model's cache reads would have hit.
 - The default classifier is Jev. It needs its plugin credential. See [Classifiers](configuration.md#classifiers) to choose another.
 
 ### 4. Start the session
@@ -367,7 +381,7 @@ The `--model` you launch with serves the turns that routing does not choose. Usa
 
 | Launch model | Routing starts | Usage compares with |
 | --- | --- | --- |
-| `deepseek-flash[1m]` | At `low`, on DeepSeek | DeepSeek. Opus turns show as stronger. |
+| `deepseek-flash[1m]` | At `low`, on DeepSeek | Nothing for Opus turns: DeepSeek's cache hits are unknown. |
 | `claude-opus-5-5` | At `high`, on Opus, until the classifier supports a cheaper tier | Opus. DeepSeek turns show as cheaper. |
 
 With the `table` or `shadow` engine, launch on a model that a route runs. On any other model a fresh session starts with routing off. The `auto` engine starts on for any model in `models`. To launch on Sonnet, add it to `models`, put it on a route, and list it in the proxy file.

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { loadConfig } from '../lib/config.mjs';
+import { cachePolicy } from '../lib/cost.mjs';
 import { providerFile } from '../lib/providers.mjs';
 import { answering, drain, harness, JEV_KEY, projectPatch, start, step } from './harness.mjs';
 import { jevResponse } from './helpers.mjs';
@@ -24,7 +25,9 @@ test('model-proxy requires an explicit two-provider ladder without built-in defa
   });
   assert.equal(config.activityRouting, 'off');
   assert.equal(config.subagentRouting, 'off');
-  assert.equal(config.cache.mode, 'disabled');
+  // Claude's cache prices the profile, and DeepSeek keeps its own.
+  assert.equal(cachePolicy(config, config.models.claude.id).mode, 'explicit');
+  assert.equal(cachePolicy(config, config.models.deepseek.id).mode, 'automatic');
 });
 
 test('model-proxy switches providers on one connection and stores only its selected provider preference', async () => {
