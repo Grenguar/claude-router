@@ -9,6 +9,7 @@ import {
   emptySavingsStore,
   mergeSavingsStores,
   modelSpec,
+  observedReplyUsd,
   readout,
   readSavingsStore,
   requestUsd,
@@ -406,4 +407,55 @@ test('unpricedCause names why compareReply leaves a reply unpriced, and null whe
     const compared = compareReply(DEFAULTS, null, { ...input, now: 0 });
     assert.equal(compared.reply === null, expected !== null, `${name}: agrees with compareReply`);
   }
+});
+
+// A proxy profile: Claude on an explicit cache, Flash on its provider's automatic one.
+const MIXED = loadConfig({
+  userFile: {
+    models: {
+      flash: {
+        id: 'deepseek-flash[1m]',
+        input: 0.3,
+        output: 1.2,
+        cacheRead: 0.006,
+        contextWindow: 1_000_000,
+        billing: 'credits',
+        efforts: ['low', 'high'],
+        cache: { mode: 'automatic' },
+      },
+    },
+  },
+});
+const FLASH = { model: 'deepseek-flash', effort: 'high' };
+
+test('tokens an automatic cache missed are read from your explicit cache, not charged as uncached input', () => {
+  const { replies } = session(
+    OPUS,
+    [
+      [OPUS, { input: 0, write: 100_000, output: 0 }],
+      // Flash is cold: it reports the whole prompt as input. Opus would have read all but the new 2,000 tokens.
+      [FLASH, { input: 102_000, output: 0 }],
+    ],
+    { config: MIXED },
+  );
+  near(replies[1].routedUsd, 0.0306);
+  near(replies[1].yoursUsd, (0.2 * 100_000 + 4 * 1.25 * 2_000) / 1e6);
+  near(sumOfParts(replies[1]), replies[1].routedUsd - replies[1].yoursUsd);
+  assert.ok(replies[1].switchUsd > 0);
+});
+
+test('an automatic cache as yours is compared only with itself, since its hits are unknown', () => {
+  const on = (served) => session(FLASH, [[served, { input: 100_000 }]], { config: MIXED }).replies[0];
+  assert.equal(on(OPUS), null);
+  assert.equal(on(FLASH).routedUsd, on(FLASH).yoursUsd);
+  const input = { usage: { model: OPUS.model, ...usage() }, served: OPUS, yours: FLASH, ttl: '5m' };
+  assert.equal(unpricedCause(MIXED, input), 'ttl');
+  assert.equal(unpricedCause(MIXED, { ...input, served: FLASH, yours: OPUS }), null);
+});
+
+test('an observed reply is priced with the write price of the model that served it', () => {
+  const reply = (model) =>
+    observedReplyUsd(MIXED, { model, ...usage({ input: 0, write: 100_000, output: 0 }) }, '1h', 0);
+  near(reply('deepseek-flash'), 0.03);
+  near(reply('claude-opus-5-5'), 0.8);
 });

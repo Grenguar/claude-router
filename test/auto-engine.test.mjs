@@ -1794,3 +1794,31 @@ test('plan-equivalent fallback retains a stronger cash-capped route in the outco
   assert.equal(result.target.outcome, 'cash-capped');
   assert.deepEqual(result.target.capped, route('capped'));
 });
+
+test('a model on its provider’s automatic cache is ranked without a cache-write premium', () => {
+  const flash = {
+    id: 'glm-flash',
+    input: 0.15,
+    output: 0.5,
+    cacheRead: 0.02,
+    contextWindow: 1_000_000,
+    billing: 'plan',
+    efforts: ['high'],
+    capability: { high: 1 },
+  };
+  const targetWith = (cache) => {
+    const config = loadConfig({ userFile: { routingEngine: 'auto', models: { flash: { ...flash, ...cache } } } });
+    return proposeAutoRoute({
+      config,
+      mode: 'balanced',
+      incumbent: { model: 'opus', effort: 'medium' },
+      now: 1_000_000,
+      contextKnown: true,
+      facts: { models: {}, contextTokens: 50_000, effort: 'medium' },
+      state: initialAutoState({ demand: 1 }),
+    }).target.route;
+  };
+  // A cold prompt on Haiku costs twice $0.10; Flash costs $0.15 as a miss, or twice that as a write.
+  assert.deepEqual(targetWith({}), { model: 'haiku', effort: 'high' });
+  assert.deepEqual(targetWith({ cache: { mode: 'automatic' } }), { model: 'flash', effort: 'high' });
+});

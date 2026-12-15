@@ -233,6 +233,29 @@ test('a reply without a price or with incomplete usage is counted as a request a
   assert.equal(unpricedOther.pricedRequests, 0);
 });
 
+test('each side of an agent reply is priced by its own cache policy', () => {
+  const flash = {
+    id: 'deepseek-flash[1m]',
+    input: 0.3,
+    output: 1.2,
+    cacheRead: 0.006,
+    contextWindow: 1_000_000,
+    billing: 'credits',
+    efforts: [],
+    cache: { mode: 'automatic' },
+  };
+  const config = loadConfig({ userFile: { models: { flash } } });
+  const missed = { ...usage('deepseek-flash'), input_tokens: 10_000, cache_creation_input_tokens: 0 };
+  const agent = addAgentReply(config, record(), missed, '5m');
+  const counts = { input: 10_000, cacheRead: 140_000, cacheWrite: 0, output: 1_000 };
+  assert.equal(agent.pricedRequests, 1);
+  assert.equal(agent.actualUsd, requestUsd(flash, counts, 1));
+  // What Flash missed, Opus would have written to its cache.
+  assert.equal(agent.otherUsd, requestUsd(config.models.opus, { ...counts, input: 0, cacheWrite: 10_000 }, 1.25));
+  const unknown = addAgentReply(config, record({ coreModel: 'deepseek-flash' }), usage('claude-opus-5-5'), '5m');
+  assert.equal(unknown.pricedRequests, 0);
+});
+
 const AT = (day, hour = 12) => new Date(2026, 9, day, hour).getTime();
 const whole = (store) => summarizeSubagents(readSubagentStore(store), { from: null, to: null });
 

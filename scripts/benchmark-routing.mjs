@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { loadConfig, ROUTING_MODES } from '../lib/config.mjs';
-import { ratesAt } from '../lib/cost.mjs';
+import { cachePolicy, maxWriteMultiplier, ratesAt } from '../lib/cost.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const MANIFEST = resolve(ROOT, 'test/fixtures/benchmark-routing.json');
@@ -399,7 +399,9 @@ export async function preflight(profile = join(homedir(), '.claude-team')) {
     outputTokens: 512,
     inputRate: Math.max(...rates.map((r) => r.input)),
     outputRate: Math.max(...rates.map((r) => r.output)),
-    inputMultiplier: config.cache.mode === 'explicit' ? Math.max(...Object.values(config.cache.writeMultiplier)) : 1,
+    inputMultiplier: Math.max(
+      ...Object.values(config.models).map((model) => maxWriteMultiplier(cachePolicy(config, model.id))),
+    ),
   };
   return {
     configPath,
