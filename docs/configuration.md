@@ -259,6 +259,8 @@ A profile can mix providers, as behind one proxy. Give a model its own `cache` w
 { "models": { "deepseek": { "cache": { "mode": "automatic" } } } }
 ```
 
+Set this on every model that is not Claude in a profile with Claude's `explicit` cache. Without it, Router adds Claude's write premium to that model and overestimates a switch to it.
+
 Two aliases of one model ID share a cache, so the first alias with a `cache` sets it for both.
 
 [Cache and cost](architecture.md#cache-and-cost) has the estimate rules.
@@ -623,6 +625,7 @@ This adds GLM to the Anthropic profile as a stand-in:
       "input": 1.4,
       "output": 4.4,
       "cacheRead": 0.26,
+      "cache": { "mode": "automatic" },
       "contextWindow": 1000000,
       "billing": "credits",
       "efforts": ["low", "high", "max"],

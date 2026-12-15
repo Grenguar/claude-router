@@ -5,6 +5,9 @@
       "input": 0.3,
       "output": 1.2,
       "cacheRead": 0.006,
+      "cache": {
+        "mode": "automatic"
+      },
       "contextWindow": 1000000,
       "billing": "credits",
       "efforts": [
@@ -53,6 +56,16 @@
   "activityRouting": "off",
   "subagentRouting": "off",
   "cache": {
-    "mode": "disabled"
+    "mode": "explicit",
+    "effortScope": "auto",
+    "writeMultiplier": {
+      "5m": 1.25,
+      "1h": 2
+    },
+    "ttlMs": {
+      "5m": 300000,
+      "1h": 3600000
+    },
+    "warmMarginMs": 30000
   }
 }
