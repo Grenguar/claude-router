@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The band names the router profile when a session does not read `~/.claude/router.json`: the config folder when it is not `~/.claude`, then the provider, such as `claude-team · model-proxy`. A second account and a proxy launch no longer look like the default profile.
+
 ## 1.40.0 (2026-12-14)
 
 - Replay keeps a resumed session's turns from before the resume when its trace had to start over; the later turns count as omitted instead of excluding the session.

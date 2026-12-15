@@ -137,7 +137,7 @@ import {
   routingConflict,
   routingEdits,
 } from '../lib/project-routing.mjs';
-import { providerFile, providerName } from '../lib/providers.mjs';
+import { profileLabel, providerFile, providerName } from '../lib/providers.mjs';
 import { startedSince } from '../lib/records.mjs';
 import {
   appendTrace,
@@ -1847,7 +1847,12 @@ async function loadNativeConfig($, router) {
   try {
     const userFile = text === null ? null : JSON.parse(text);
     return {
-      config: { ...loadConfig({ userFile, provider }), nativePath: path, effortSplitsCache },
+      config: {
+        ...loadConfig({ userFile, provider }),
+        nativePath: path,
+        profileLabel: profileLabel(profile, await $.env.get('HOME'), provider),
+        effortSplitsCache,
+      },
       userFile,
       profile,
     };
