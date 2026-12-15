@@ -1,11 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.41.0 (2026-12-15)
 
 - Closing the `/model` picker or declining its switch, also `/model opus` on an older Opus, no longer turns routing off, and no longer counts as your move in **Cheaper → back up**. Picking the model you already run in the picker leaves routing on too; `/model <name>` with that model, or `/router off`, turns it off.
 - **Delete history** sits near the top of the terminal's Usage tab, so a short pane no longer hides it or its question.
 - A note under a bar on the Classifier tab breaks between its parts in a narrow terminal, not inside one.
-- A model can have its own `cache` settings in `router.json`, so a profile that mixes Claude with DeepSeek, GLM or GPT prices each one by its own provider's cache. Auto can then pick a cheaper model it used to overprice, and the savings figures no longer charge Claude for tokens another provider's cache missed. A model whose cache is `disabled` is compared at its full input price on every turn. Nothing changes until you set `models.<alias>.cache`.
+- A model can have its own `cache` settings in `router.json`, so a profile that mixes Claude with DeepSeek, GLM or GPT prices each one by its own provider's cache. Auto can then pick a cheaper model it used to overprice, and the savings figures no longer charge Claude for tokens another provider's cache missed. Nothing changes until you set `models.<alias>.cache`.
+- A model whose cache is `disabled`, on its own or for the whole profile, is compared at its full input price on every turn. Router no longer moves to one that looks cheaper but costs more each turn.
 - The band names the router profile when a session does not read `~/.claude/router.json`: the config folder when it is not `~/.claude`, then the provider, such as `claude-team · model-proxy`. A second account and a proxy launch no longer look like the default profile.
 - Router also masks lowercase key names with a prefix, such as `myapikey=` and `dbaccesskey:`, before it sends text to the classifier.
 - **Cheaper → back up** no longer passes 100% after **Delete history** in another session, and it counts a model switch you make while the cheaper turn still runs.
