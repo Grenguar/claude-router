@@ -319,6 +319,7 @@ Low tiers use DeepSeek at low effort, medium uses high effort, and high uses Opu
 
 - Prices are API list-price estimates, not subscription charges. DeepSeek values are peak prices. The `offPeak` rule in [`lib/prices.mjs`](../lib/prices.mjs) prices its off-peak hours at half.
 - Activity routing, subagent routing and cache-cost accounting are off. Upstream caching stays active.
+- To count cache costs, use the Claude cache values for the profile and `"cache": { "mode": "automatic" }` on the `deepseek` model. See [Cache behavior](configuration.md#cache-behavior).
 - The default classifier is Jev. It needs its plugin credential. See [Classifiers](configuration.md#classifiers) to choose another.
 
 ### 4. Start the session

@@ -179,6 +179,18 @@ for (const [name, userFile, message] of [
   ['a zero write multiplier', { cache: { writeMultiplier: { '5m': 0 } } }, /cache\.writeMultiplier\.5m/],
   ['a negative ttl', { cache: { ttlMs: { '1h': -1 } } }, /cache\.ttlMs\.1h/],
   ['a negative warm margin', { cache: { warmMarginMs: -1 } }, /cache\.warmMarginMs/],
+  ['an unknown model cache key', { models: { opus: { cache: { ttl: 1 } } } }, /models\.opus\.cache\.ttl/],
+  [
+    'a model cache that is no object',
+    { models: { opus: { cache: 'automatic' } } },
+    /models\.opus\.cache must be an object/,
+  ],
+  ['an unknown model cache mode', { models: { opus: { cache: { mode: 'none' } } } }, /models\.opus\.cache\.mode/],
+  [
+    'a zero model write multiplier',
+    { models: { opus: { cache: { writeMultiplier: { '5m': 0 } } } } },
+    /models\.opus\.cache\.writeMultiplier\.5m/,
+  ],
   ['zero recent turns', { context: { recentTurns: 0 } }, /context\.recentTurns/],
   ['an unknown activity', { activities: { write: { low: { model: 'sonnet' } } } }, /activities\.write/],
   ['uncertain as an activity', { activities: { uncertain: {} } }, /activities\.uncertain/],
@@ -221,6 +233,13 @@ for (const [name, userFile, message] of [
     assert.throws(() => loadConfig({ userFile }), message);
   });
 }
+
+test('an explicit cache on one model of an automatic profile needs its own 5m and 1h prices', () => {
+  const load = (cache) => loadConfig({ provider: 'deepseek', userFile: { models: { flash: { cache } } } });
+  assert.throws(() => load({ mode: 'explicit' }), /explicit cache requires 5m and 1h .* in models\.flash\.cache/);
+  const { writeMultiplier, ttlMs } = DEFAULTS.cache;
+  assert.equal(load({ mode: 'explicit', writeMultiplier, ttlMs }).cache.mode, 'automatic');
+});
 
 for (const provider of ['kimi', 'deepseek', 'mimo'])
   test(`${provider}: choosing explicit cache needs the 5m and 1h prices its automatic cache does not have`, () => {

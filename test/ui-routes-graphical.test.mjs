@@ -202,6 +202,10 @@ for (const surface of SURFACES) {
   test(`${surface}: the cache lines are a Prompt caches card; the warnings are in the warning tone`, () => {
     const tree = draw({ mode: 'manual', phase: 'manual' }, { surface });
     assert.match(texts(card(tree, 'Prompt caches')).join(' '), /prompt caches in use/);
+    assert.doesNotMatch(texts(card(tree, 'Prompt caches')).join(' '), /Own cache pricing/);
+    const haiku = { ...DEFAULTS.models.haiku, cache: { mode: 'automatic' } };
+    const mixed = draw({}, { surface, config: { ...DEFAULTS, models: { ...DEFAULTS.models, haiku } } });
+    assert.match(texts(card(mixed, 'Prompt caches')).join(' '), /Own cache pricing: Haiku 5\.5 automatic\./);
     const off = find(
       card(tree, 'Routes'),
       (n) => n.type === 'Text' && /not in use: routing is off/.test(n.props.children),

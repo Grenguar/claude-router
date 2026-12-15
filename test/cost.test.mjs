@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DEFAULTS, loadConfig, resolveRoute } from '../lib/config.mjs';
 import * as native from '../lib/cost.mjs';
-import { decide, initialState } from '../lib/policy.mjs';
+import { cashGate, decide, initialState } from '../lib/policy.mjs';
 import { advice as adviceOf } from './helpers.mjs';
 
 const now = 1_000_000;
@@ -211,4 +211,86 @@ test('a model is cheaper per turn by its cache-read price, then by its input pri
     ['equal cache read, higher input', m(2, 0.1), m(1, 0.1), false],
   ])
     assert.equal(native.cheaperPerTurn(a, b), expected, name);
+});
+
+// Claude on an explicit cache beside a model whose provider caches on its own, as behind one proxy.
+const MIXED = loadConfig({
+  userFile: {
+    models: {
+      flash: {
+        id: 'deepseek-flash[1m]',
+        input: 0.3,
+        output: 1.2,
+        cacheRead: 0.006,
+        contextWindow: 1_000_000,
+        billing: 'credits',
+        efforts: ['low', 'high'],
+        cache: { mode: 'automatic' },
+      },
+    },
+  },
+});
+const FLASH = { model: 'flash', effort: 'low' };
+const OPUS = { model: 'opus', effort: 'medium' };
+
+test('a model’s own cache policy prices it, and the other models keep the profile’s', () => {
+  const empty = { models: {}, effort: 'high' };
+  const flash = native.inputBounds(MIXED, FLASH, 100_000, empty, now);
+  near(flash.min, 0.0006);
+  near(flash.max, 0.03); // a full miss at the input price: no write premium
+  near(native.inputBounds(MIXED, OPUS, 100_000, empty, now).max, 0.8); // a one-hour write at twice $4
+  near(native.coldWriteUsd(MIXED, 'flash', 100_000, now), 0.03);
+  near(native.coldWriteUsd(MIXED, 'opus', 100_000, now), 0.8);
+});
+
+test('a model’s own cache policy keeps the profile’s fields it does not set', () => {
+  const config = loadConfig({
+    userFile: { models: { opus: { cache: { writeMultiplier: { '1h': 3 }, effortScope: 'separate' } } } },
+  });
+  const policy = native.cachePolicy(config, 'claude-opus-5-5');
+  assert.deepEqual(policy.writeMultiplier, { '5m': 1.25, '1h': 3 });
+  assert.deepEqual([policy.mode, policy.ttlMs], ['explicit', DEFAULTS.cache.ttlMs]);
+  assert.equal(native.effortSharesCache(config, 'claude-opus-5-5'), false);
+  assert.equal(native.effortSharesCache(config, 'claude-sonnet-5-5'), true);
+});
+
+test('a cache policy follows the model, through a snapshot, a context suffix or a second alias', () => {
+  const config = loadConfig({
+    userFile: { models: { again: { ...MIXED.models.flash, cache: undefined }, flash: MIXED.models.flash } },
+  });
+  for (const id of ['deepseek-flash', 'deepseek-flash[1m]', 'deepseek-flash-20260101'])
+    assert.equal(native.cachePolicy(config, id).mode, 'automatic', id);
+  near(native.coldWriteUsd(config, 'again', 100_000, now), 0.03);
+  assert.equal(native.cachePolicy(config, 'some-other-model'), config.cache);
+  assert.equal(native.cachePolicy(config, undefined), config.cache);
+});
+
+test('an automatic cache is never assumed warm beside an explicit one that is', () => {
+  const state = { prefixTokens: 100_000, lastAt: now };
+  const fresh = (id) => native.cacheState(state, now, native.cachePolicy(MIXED, id));
+  assert.deepEqual([fresh('claude-opus-5-5'), fresh('deepseek-flash')], ['fresh', 'unknown']);
+});
+
+test('a mixed switch compares the warm incumbent with one miss, then reads on both sides', () => {
+  const tokens = 100_000;
+  const warm = {
+    effort: 'medium',
+    lastRequest: { tokens, outputTokens: 0 },
+    models: { 'claude-opus-5-5': { prefixTokens: tokens, lastAt: now } },
+  };
+  const economics = native.switchEconomics(MIXED, FLASH, OPUS, warm, now);
+  near(economics.nextTurnUsd, 0.03 - 0.02);
+  near(economics.laterTurnUsd, 0.0006 - 0.02);
+  assert.equal(economics.paybackTurns, 1);
+  // Two automatic caches still give no payback: neither side's hits are known.
+  const automatic = { ...MIXED, cache: { ...MIXED.cache, mode: 'automatic' } };
+  assert.equal(native.switchEconomics(automatic, FLASH, OPUS, warm, now), null);
+});
+
+test('the cold-write cap uses the write price of the model’s own cache', () => {
+  const at = (tokens) => ({ effort: 'high', models: {}, lastRequest: { tokens, outputTokens: 0 } });
+  const capped = { ...MIXED, policy: { ...MIXED.policy, cashCapUsd: 0.05 } };
+  // $0.03 as a miss passes the cap; the profile's one-hour write would price it at $0.06.
+  assert.equal(cashGate(capped, FLASH, at(100_000), now, native).blocked, false);
+  assert.equal(cashGate(capped, FLASH, at(200_000), now, native).blocked, true);
 });

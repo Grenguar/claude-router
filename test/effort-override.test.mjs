@@ -53,3 +53,8 @@ test('matches dated snapshots in either direction, and rejects snapshot alias am
   const ambiguous = { ...c, models: { ...c.models, beta: reverse.models.alpha } };
   assert.equal(bindEffort(ambiguous, { model: 'claude-haiku-4-5', effort: 'low' }, 'up'), null);
 });
+
+test('names the cache by the served model’s own policy, not the profile’s', () => {
+  const models = { alpha: { ...config.models.alpha, cache: { effortScope: 'separate' } } };
+  assert.equal(bindEffort({ ...config, models }, { model: 'model-a', effort: 'high' }, 'down')?.cache, 'separate');
+});

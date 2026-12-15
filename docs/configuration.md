@@ -157,6 +157,7 @@ Each `models` entry describes one model. Routes refer to it by alias.
 | `longContext` | No | `{ above, multiplier }`: all rates rise when the prompt is over `above` tokens |
 | `offPeak` | No | `{ multiplier, peakDays, peakHoursUtc }`: all rates change outside peak hours |
 | `account` | No | Quota account ([below](#accounts-and-fallback-chains)) |
+| `cache` | No | This model's own cache estimate ([below](#cache-behavior)) |
 | `requiresOwnHistory` | No | `true` if the model reads only its own history ([below](#accounts-and-fallback-chains)) |
 
 A new alias needs every required key. For a built-in alias, write only what changes:
@@ -251,6 +252,14 @@ With the Claude defaults, Router treats a cache as warm for 270 seconds after it
 ```json
 { "cache": { "effortScope": "shared" } }
 ```
+
+A profile can mix providers, as behind one proxy. Give a model its own `cache` where its provider works differently from the rest. It takes the same keys, and a key you leave out keeps the profile's value:
+
+```json
+{ "models": { "deepseek": { "cache": { "mode": "automatic" } } } }
+```
+
+Two aliases of one model ID share a cache, so the first alias with a `cache` sets it for both.
 
 [Cache and cost](architecture.md#cache-and-cost) has the estimate rules.
 

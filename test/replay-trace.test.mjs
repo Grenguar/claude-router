@@ -76,7 +76,14 @@ test('every accepted catalog identifier and custom cache rate survives the froze
   const alias = 'extra résumé 模型';
   const unusual = loadConfig({
     userFile: {
-      models: { [alias]: { ...DEFAULTS.models.opus, id: 'provider/模型 v1', capability: {} } },
+      models: {
+        [alias]: {
+          ...DEFAULTS.models.opus,
+          id: 'provider/模型 v1',
+          capability: {},
+          cache: { mode: 'automatic', writeMultiplier: { '2h': 4 } },
+        },
+      },
       cache: { writeMultiplier: { '2h': 10, 'cache spécial': 3 }, ttlMs: { '2h': 7200000 } },
     },
   });
@@ -89,6 +96,8 @@ test('every accepted catalog identifier and custom cache rate survives the froze
   assert.equal(projected.models[alias].id, 'provider/模型 v1');
   assert.deepEqual(projected.cache.writeMultiplier, unusual.cache.writeMultiplier);
   assert.deepEqual(projected.cache.ttlMs, unusual.cache.ttlMs);
+  assert.deepEqual(projected.models[alias].cache, unusual.models[alias].cache);
+  assert.equal('cache' in projected.models.opus, false);
   assert.equal(coldWriteUsd(projected, 'opus', 1000, NOW), coldWriteUsd(unusual, 'opus', 1000, NOW));
   assert.equal(coldWriteUsd(projected, 'opus', 1000, NOW), 0.04);
 });

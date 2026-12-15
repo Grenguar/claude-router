@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A model can have its own `cache` settings in `router.json`, so a profile that mixes Claude with DeepSeek, GLM or GPT prices each one by its own provider's cache. Auto can then pick a cheaper model it used to overprice, and the savings figures no longer charge Claude for tokens another provider's cache missed. Nothing changes until you set `models.<alias>.cache`.
 - The band names the router profile when a session does not read `~/.claude/router.json`: the config folder when it is not `~/.claude`, then the provider, such as `claude-team · model-proxy`. A second account and a proxy launch no longer look like the default profile.
 
 ## 1.40.0 (2026-12-14)
