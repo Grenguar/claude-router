@@ -401,6 +401,8 @@ test('readMetrics keeps each part it can read and drops only a bad one', () => {
       { ...valid, latency: Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`c${i}`, Array(22).fill(0)])) },
       { ...valid, latency: {} },
     ],
+    // 1.40 could write an outcome whose move Delete history had taken.
+    ['more outcomes than moves', { ...valid, afterDown: { ...afterDown, moves: 2 } }, { ...valid, afterDown: none }],
     ['afterDown missing a key', { ...valid, afterDown: { moves: 3 } }, { ...valid, afterDown: none }],
     [
       'afterDown with a string count',

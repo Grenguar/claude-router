@@ -77,7 +77,7 @@ One setting trades cost against answer quality. It moves each tier's route by on
 
 | Mode | The route becomes |
 | --- | --- |
-| `cost` | The tier below, if that model is cheaper per turn. Else one effort level lower. `high` keeps its model and drops one effort level. Never below `low`. |
+| `cost` | The tier below, if that model is cheaper per turn: by its cache-read price, or by its input price when its cache is `disabled`. Else one effort level lower. `high` keeps its model and drops one effort level. Never below `low`. |
 | `balanced` | The configured route, unchanged. |
 | `quality` | One effort level higher on the same model. Else the route of the tier above. |
 

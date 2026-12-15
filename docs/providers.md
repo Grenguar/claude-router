@@ -17,14 +17,17 @@ Setting a provider name does not change Claude Code's endpoint, credentials or b
 
 ## Select a provider
 
-Create the profile file in your Claude Code configuration directory (`CLAUDE_CONFIG_DIR`, else `~/.claude`). Then start Claude Code with the name:
+Create the profile file once, in your Claude Code configuration directory (`CLAUDE_CONFIG_DIR`, else `~/.claude`). This command keeps a file that exists:
 
 ```sh
-echo '{}' > ~/.claude/deepseek-router.json
-CLAUDE_ROUTER_PROVIDER=deepseek claude --model 'deepseek-flash[1m]'
+f="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/deepseek-router.json"; [ -e "$f" ] || echo '{}' > "$f"
 ```
 
-An empty file selects the built-in defaults. Add only the settings you want to change.
+A file that holds only `{}` selects the built-in defaults. Add only the settings you want to change. Then start Claude Code with the name:
+
+```sh
+CLAUDE_ROUTER_PROVIDER=deepseek claude --model 'deepseek-flash[1m]'
+```
 
 | Provider name | File | `--model` to launch with |
 | --- | --- | --- |

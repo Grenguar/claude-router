@@ -577,6 +577,57 @@ test('/model with a gateway id in any case turns routing off on that model, and 
   assert.equal(unread.view().mode, 'auto');
 });
 
+for (const [running, args] of [
+  ['claude-haiku-4-5', 'haiku'],
+  ['claude-opus-5-5', 'opus[1m]'],
+  ['claude-opus-5-5[1m]', 'opus'],
+])
+  test(`a declined /model ${args} on ${running} leaves routing on: the name is another model`, async () => {
+    const h = harness();
+    await start(h);
+    h.model(running);
+    await h.event('command.run', { command: 'model', origin: { kind: 'composer' }, args });
+    assert.equal(h.view().mode, 'auto');
+  });
+
+test('/model opus[1m] and a dated id name the model the session runs', async () => {
+  for (const [running, args] of [
+    ['claude-opus-5-5[1m]', 'opus[1m]'],
+    ['claude-haiku-5-5-20260901', 'haiku'],
+  ]) {
+    const h = harness();
+    await start(h);
+    h.model(running);
+    await h.event('command.run', { command: 'model', origin: { kind: 'composer' }, args });
+    assert.equal(h.view().mode, 'manual', running);
+  }
+});
+
+test('a fallback while the switch waits for an answer does not take the confirmed switch from the person', async () => {
+  const h = harness();
+  await start(h);
+  await h.event('command.run', { command: 'model', origin: { kind: 'composer' }, args: 'opus' });
+  await h.event('classic.PostModelSwitch', modelSwitch('auto'));
+  assert.equal(h.view().mode, 'auto');
+  await h.event('classic.PostModelSwitch', modelSwitch('command'));
+  assert.equal(h.view().mode, 'manual');
+});
+
+for (const [name, between] of /** @type {[string, (h: any) => Promise<unknown>][]} */ ([
+  ['a switch that already used it', (h) => h.event('classic.PostModelSwitch', modelSwitch('command'))],
+  ['a plugin that sets the model', (h) => h.event('config.set', { key: 'model', origin: { kind: 'plugin' } })],
+  ['a new session', (h) => h.event('session.start', { cwd: '/fixture' })],
+]))
+  test(`a typed /model claims no later command switch after ${name}`, async () => {
+    const h = harness();
+    await start(h);
+    await h.event('command.run', { command: 'model', origin: { kind: 'composer' }, args: 'opus' });
+    await between(h);
+    await h.event('command.run', { command: 'router', args: 'on' });
+    await h.event('classic.PostModelSwitch', modelSwitch('command'));
+    assert.equal(h.view().mode, 'auto');
+  });
+
 test('a confirmed /model <name> turns routing off and shows the new model before the session reports it', async () => {
   const h = harness();
   await start(h);

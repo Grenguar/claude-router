@@ -62,8 +62,8 @@ const nominalUsd = (cfg, d) => {
 // -1 cheaper, 0 same, 1 dearer: price per turn (cheaperPerTurn), then effort on one model.
 const order = (cfg, a, b) => {
   const [ma, mb] = [cfg.models[a.route.model], cfg.models[b.route.model]];
-  if (cheaperPerTurn(ma, mb)) return -1;
-  if (cheaperPerTurn(mb, ma)) return 1;
+  if (cheaperPerTurn(cfg, ma, mb)) return -1;
+  if (cheaperPerTurn(cfg, mb, ma)) return 1;
   if (a.route.model !== b.route.model) return 0;
   return Math.sign(EFFORTS.indexOf(a.route.effort) - EFFORTS.indexOf(b.route.effort));
 };

@@ -497,12 +497,12 @@ Router replaces text that looks like a secret with `[redacted]` before it sends 
 | Private keys | `-----BEGIN … PRIVATE KEY-----` blocks |
 | Authorization headers | Everything after `Authorization:` on the line |
 | Bearer tokens | `Bearer` and 16 or more characters |
-| Assignments at the start of a line | Names that end in `token`, `secret`, `password`, `credentials` or `key`, such as `API_KEY=` or `apiKey:` |
+| Assignments at the start of a line | Names that end in `token`, `secret`, `password` or `credentials`, and key names: `API_KEY=`, `my_key=`, `apiKey:`, and lowercase names that end in `apikey`, `secretkey`, `privatekey` or `accesskey` |
 | Anthropic and OpenAI keys | `sk-ant-`, `sk-proj-`, `sk-svcacct-`, `sk-` |
 | GitHub, GitLab and Slack tokens | `ghp_`, `gho_`, `github_pat_`, `glpat-`, `xoxa-`, `xoxb-`, `xoxp-`, `xoxr-`, `xoxs-` |
 | AWS and Google keys | `AKIA`, `AIza` |
 
-**Redaction can miss a secret.** It does not catch other formats, an assignment in the middle of a line, or part of a token cut by `maxTextChars`. Do not paste real secrets into a prompt.
+**Redaction can miss a secret.** It does not catch other formats, other lowercase key names such as `signingkey=`, an assignment in the middle of a line, or part of a token cut by `maxTextChars`. Do not paste real secrets into a prompt.
 
 To turn it off, set this in your profile. Project settings cannot change it:
 

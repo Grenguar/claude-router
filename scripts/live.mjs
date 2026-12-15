@@ -47,6 +47,9 @@ export function buttonAt(screen, label) {
 export const settled = (log, event) =>
   log.split('\n').filter((line) => line.includes('router@inline') && line.includes(` ${event} settled`)).length;
 
+/** Whether the screen shows a spinner with its time: `✢ Metamorphosing… (4s · ↓ 90 tokens)`, or hooks before the time. */
+export const working = (screen) => /… \([^)\n]*\b\d+s\b/.test(screen);
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const agterm = (...args) =>
   execFileSync('agtermctl', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trimEnd();
@@ -74,7 +77,8 @@ function running() {
 }
 
 async function start(args) {
-  if (running()) throw new Error(`session ${id()} is still open; run: npm run live -- stop`);
+  if (running())
+    throw new Error(`session ${id()} is still open, maybe from another checkout: stop it only if it is yours`);
   rmSync(PLUGIN, { recursive: true, force: true });
   rmSync(LOG, { force: true });
   mkdirSync(PROJECT, { recursive: true });
@@ -123,7 +127,8 @@ async function say(text) {
   }
   type('\r');
   if (text.startsWith('/')) await sleep(1500);
-  else await until(() => settled(log(), 'turn.complete') > turns, TURN_MS, 'the end of the turn');
+  // A subagent's end is logged as the turn's is, and only the spinner tells that the turn goes on.
+  else await until(() => settled(log(), 'turn.complete') > turns && !working(screen()), TURN_MS, 'the end of the turn');
   show();
 }
 

@@ -297,6 +297,14 @@ test('the Routes tab is one grid: the tiers’ own models on top, built-in overr
     lines.find((l) => l.includes('prompt cache')),
     '3 prompt caches in use: one per model; effort changes keep it. A switch to a',
   );
+  // A model that caches nothing holds no cache, and an override on it adds none.
+  const uncached = {
+    ...DEFAULTS,
+    models: { ...DEFAULTS.models, haiku: { ...DEFAULTS.models.haiku, cache: { mode: 'disabled' } } },
+  };
+  const without = screen(routesTab(uncached));
+  assert.match(without.find((l) => l.includes('prompt cache')) ?? '', /^2 prompt caches in use: one per model;/);
+  assert.ok(!without.some((line) => line.includes('one more cache')), without.join('\n'));
   // Where the provider caches each effort apart, each tier and override route is its own cache.
   const split = screen(routesTab({ ...DEFAULTS, effortSplitsCache: true }));
   assert.equal(
