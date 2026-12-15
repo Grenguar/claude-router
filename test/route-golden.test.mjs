@@ -416,7 +416,7 @@ test('on with overrides equal to the base routes decides as recorded: equal rout
   }
 });
 
-// `on`, the default, also finds the session model among the overrides (plan §6). Without an activity answer it decides
+// `on`, the default, also finds the session model among the overrides. Without an activity answer it decides
 // as recorded, except that a Haiku session on routes without Haiku starts at the ops cell. A fallback never takes the
 // Sonnet cell's `code` label for a turn without one.
 test('on without an activity answer decides as recorded, except where the session model is an override model', () => {

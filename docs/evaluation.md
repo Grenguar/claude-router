@@ -155,7 +155,6 @@ node --test test/replay.test.mjs
 ```
 
 Omit the dated-file argument when there are no rollover files. The second command uses only synthetic data.
-The implementation follows [design §5.1 and §6 step 5](plans/2026-11-16-auto-routing-design.md#51-replay-traces-and-offline-replay).
 
 1. Merge sessions using the [recorder’s merge rules](#what-ends-a-recording-and-what-makes-a-session-unusable).
    Keep usable capped prefixes and report omitted turns and events separately, including any already capped in
@@ -230,9 +229,12 @@ policy-switch chain, including reversal pairing.
 
 ## Paired benchmark proposal
 
-The [automatic-routing design §5.3](plans/2026-11-16-auto-routing-design.md#53-paired-benchmark-smoke-gate-for-quality)
-requires paired `table`/`auto` runs, three modes and two repeats, with per-task checks and discordances. The
-24 synthetic expected-output cases in `test/fixtures/benchmark-routing.json` are harness fixtures, not calibrated
+Auto's quality gate is a paired benchmark of 20–30 tasks with automatic pass checks, partly drawn from shadow
+disagreements. A held-out subset is fixed before any capability or margin tuning and not looked at while tuning. Each task runs headless with `table` and
+`auto`, in all three modes with two repeats. The report gives paired pass/fail flips per task, not only the pass rate,
+the actual total cost including retries, and wall time, and the harness prints a cost estimate first. At that size it is
+a smoke gate for clear regressions, not proof of non-inferiority. The
+[cutover rule](#cutover-rule) says what `auto` needs to become the default. The 24 synthetic expected-output cases in `test/fixtures/benchmark-routing.json` are harness fixtures, not calibrated
 engineering tasks or a quality result. Their activity labels are fixture metadata, not reference classifications.
 Eight are marked held out in the fixture split. The separate engineering proposal below needs fixtures and review
 before any evaluation; shadow-disagreement sources are pending.
@@ -315,9 +317,31 @@ examples: shadow-disagreement sourcing is **pending** and must be added or docum
 | E23 | dev     | review / high                | Find seeded race and missing transaction rollback                       | Machine-readable findings with location and defect checks                 |
 | E24 | heldout | debug / medium               | Fix Unicode normalization inconsistency across reader and index         | Composed/decomposed matching and preservation tests                       |
 
-These are not yet the §5.3 benchmark: the tasks, initial repositories, test oracles, tool-history presentation,
+These are not yet the paired benchmark above: the tasks, initial repositories, test oracles, tool-history presentation,
 permissions and expected output need independent implementation and review. No engineering benchmark or held-out
 outcome has been collected. Difficulty does not establish a capability value.
+
+### Cutover rule
+
+These values were fixed before any data was collected; changing one needs a recorded reason. Cutover has not happened.
+`auto` becomes the default when all of these hold:
+
+- The engine invariant tests pass.
+- Replay has no unexplained mismatch, and at least 80% of sessions are usable.
+- Shadow has run for at least 30 complete sessions and 1,000 main turns, with at least 200 turns in each evaluated mode.
+- In the paired benchmark, no task fails both repeats with `auto` while it passes both with `table`, in any mode.
+  Held-out discordances are reported.
+- The benchmark's actual total cost for `balanced` is at most 5% above `table`. This is a tolerance, not a savings claim.
+- Replay shows no more reversals per 100 turns than `table`.
+
+After cutover `table` stays selectable. Compare rates per 100 main turns, from at least 1,000 turns on `auto`, with the
+shadow period. Event rates are observed upward moves, escalations, manual pins and reversals:
+
+- **Remove the table** and `applyMode` when every event rate is within the larger of +20% of baseline or +0.5 events per
+  100 turns, and priced cost per turn is at most 120% of baseline.
+- **Roll back** to `table` after at least 300 turns on `auto` when the rate of escalations, observed upward moves or
+  manual pins is above the larger of +50% of baseline or +1 event per 100 turns, with at least 5 such events. An
+  invariant broken in production triggers rollback at once.
 
 ### Full paired-run isolation: proposal only
 
@@ -451,7 +475,7 @@ The script writes aggregate counts, reason histograms, route transitions, and sh
 
 Goal/phase routing has no measured answer-quality or savings result. The activity contract changed from a turn's result to a task goal, so older goal/phase and tool-compatibility counts cannot be compared as one accuracy series. The results below are historical turn-label evidence, not evaluation of the new contract. The replay above predates it and covers tiers only. It is `on` by default since 1.7, with defaults chosen from Anthropic's published benchmarks and a list-price replay of one developer's sessions; [Activity routing](activity-routing.md#what-the-estimates-mean) gives that replay and its limits. The pane counts turns, requests, switches, and the turns `on` would route differently, with a configured list-price estimate of those turns' next requests, not a measured saving. Two checks look at the classifier's activity label.
 
-The counts kept since the last reset cover the figures in plan §11: tool agreement (target: at least 80% on `code` against `ops` and `explore`), Jev p95 latency (at most 450 ms), activity switches, and outcomes after cheaper moves. The plan's original ceiling of 1 tool-error escalation in 10 cheaper activity moves used a narrower measure. In the Classifier tab's **ACROSS SESSIONS** block, **Label fits tools** gives the tool agreement over all turns the classifier answered with an activity, and **Misses** shows its largest mismatches. **Cheaper → back up** shows the share of cheaper moves Router chose at turn start that led to a tool-error escalation (even if the credits cap held it) or a manual override back up. It works with activity routing off, shows interruptions separately from the share, and stops watching when the turn leaves the route or routing turns off. **Unpriced** shows the routed replies the usage record left out, by cause: no usage in the reply, a model without a configured price, an unknown cache lifetime, or a failed comparison. Before 1.16 those replies were dropped without a count, so usage covered only the priced part of the routed traffic, and a session whose replies were all unpriced left no usage record at all. The agreement on turns the classifier answered `code`, `ops` or `explore` is in the text `/router` prints without a UI surface, as `code/ops/explore`. The pane no longer shows the number of activity switches since the last reset: it is still stored, as `lateral.taken` in the `activity:goals:v1:<session id>` records. The **SESSION** heading on the Now tab counts only this session's switches, by tier and by activity together. The active classifier's p95 wait is on its **Deadline** line on the Classifier tab, above that block. Latency is kept in fixed buckets, so the p95 reads as a bound (`≤ 350 ms`); it is the wait for the classifier's answer, transient retries included, without the routing after it, so it compares with the probe's p95 below, and is not recorded with activity routing `off`. The underlying counts are the per-session `activity:goals:v1:<session id>` and `activity:metrics:v1:<session id>` records described in [Architecture](architecture.md).
+The counts kept since the last reset cover the activity-routing targets: tool agreement (target: at least 80% on `code` against `ops` and `explore`), Jev p95 latency (at most 450 ms), activity switches, and outcomes after cheaper moves. The original ceiling of 1 tool-error escalation in 10 cheaper activity moves used a narrower measure. In the Classifier tab's **ACROSS SESSIONS** block, **Label fits tools** gives the tool agreement over all turns the classifier answered with an activity, and **Misses** shows its largest mismatches. **Cheaper → back up** shows the share of cheaper moves Router chose at turn start that led to a tool-error escalation (even if the credits cap held it) or a manual override back up. It works with activity routing off, shows interruptions separately from the share, and stops watching when the turn leaves the route or routing turns off. **Unpriced** shows the routed replies the usage record left out, by cause: no usage in the reply, a model without a configured price, an unknown cache lifetime, or a failed comparison. Before 1.16 those replies were dropped without a count, so usage covered only the priced part of the routed traffic, and a session whose replies were all unpriced left no usage record at all. The agreement on turns the classifier answered `code`, `ops` or `explore` is in the text `/router` prints without a UI surface, as `code/ops/explore`. The pane no longer shows the number of activity switches since the last reset: it is still stored, as `lateral.taken` in the `activity:goals:v1:<session id>` records. The **SESSION** heading on the Now tab counts only this session's switches, by tier and by activity together. The active classifier's p95 wait is on its **Deadline** line on the Classifier tab, above that block. Latency is kept in fixed buckets, so the p95 reads as a bound (`≤ 350 ms`); it is the wait for the classifier's answer, transient retries included, without the routing after it, so it compares with the probe's p95 below, and is not recorded with activity routing `off`. The underlying counts are the per-session `activity:goals:v1:<session id>` and `activity:metrics:v1:<session id>` records described in [Architecture](architecture.md).
 
 ### Tool agreement
 

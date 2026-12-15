@@ -2,7 +2,7 @@
 
 **Status:** research note for the evidence workstream, 2026-11-22. This document changes no code,
 configuration or data. It answers one question: which public benchmarks can fill the per-activity,
-per-effort `capability` cells that [2026-11-22-model-evidence.md](2026-11-22-model-evidence.md)
+per-effort `capability` cells that [model evidence](../evidence.md)
 needs, under a license that allows a public repository to bundle a snapshot.
 
 ## Why this note

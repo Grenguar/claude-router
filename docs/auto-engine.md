@@ -1,6 +1,6 @@
 # Pure automatic routing engine
 
-`lib/auto-engine.mjs` implements the [automatic routing design](plans/2026-11-16-auto-routing-design.md).
+`lib/auto-engine.mjs` implements automatic routing: demand, then target, then move.
 It has no I/O. Opt-in `routingEngine: "auto"` uses the stateful adapter `lib/auto-route.mjs` in the main-turn hook; the default table engine is unchanged. Shadow remains a one-step proposal and offline replay has its own state. Evaluation and default cutover remain pending.
 
 ## Inspecting a decision
@@ -209,7 +209,7 @@ Lazy profile loading is not a fresh-session signal: shadow recording remains exp
 
 ## Checks
 
-Run `node --test test/auto-engine.test.mjs` for the design's §5.4 invariants and §3.3 move-evidence cases.
+Run `node --test test/auto-engine.test.mjs` for the engine invariants (a repeated failure reaches a stronger candidate, a filtered candidate never returns, the incumbent stays on an equal estimate) and each move case's evidence.
 The tests also cover failure occurrence deduplication, raw/effective demand, pins, native efforts, cache semantics,
 range/cash/context boundaries and a capability-monotonicity matrix across sparse catalogs and differing prices.
 No paid API calls or classifier calls are needed.
