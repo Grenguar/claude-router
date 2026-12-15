@@ -2200,7 +2200,7 @@ function pendingIntent(router, view) {
 
 function warnUnratedCatalog($, router, cfg) {
   // A catalog that declares no capability anywhere cannot rank candidates: every selection falls to the cheapest
-  // unknown. Say so once, so the degenerate order is never silent (2026-11-22-auto-holds-design.md).
+  // unknown. Say so once, so the degenerate order is never silent.
   if (
     cfg.routingEngine === 'auto' &&
     !router.capabilityNoticed &&

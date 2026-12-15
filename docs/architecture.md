@@ -1,276 +1,553 @@
 # Architecture
 
-Claude Code owns the model request. The router Mod asks the active classifier (Jev by default; Cloudflare's Clef 2, Clef Flash or Clef Omni; OpenAI; Valar Joey or Valar Elephant; or a local Ollama model) for tier advice and, unless `activityRouting` is `off`, the turn's activity, applies local routing policy, and changes only the next main-conversation step's model and effort. Subagent steps pass through unchanged; `subagentRouting` may choose a subagent's model once, at `agent.spawn` (see [Subagents](#subagents)).
+This page is for contributors. It covers the event flow, the modules, the state, the failure rules and the Claude Code facts behind them.
+
+Router is a Claude Code Mod. At each main conversation step it can change two fields of the request: `model` and `effort`. Claude Code builds and sends the request, runs the tools and keeps the cost ledger.
+
+```mermaid
+flowchart LR
+  DEV["Developer"] <-->|"prompts,<br/>/router, pane"| CC["Claude Code"]
+  CC <-->|"events and<br/>$ calls"| MOD["Router Mod"]
+  CC <-->|"model request,<br/>response"| API["Model provider<br/>(remote)"]
+  MOD <-->|"bounded text,<br/>advice"| CLS["Classifier<br/>(remote or Ollama)"]
+  MOD -->|"reads"| FILES["Profile and<br/>project files"]
+  MOD <-->|"counts, holds,<br/>preferences"| STORE["$.store"]
+  classDef core fill:#ecfdf5,stroke:#059669,color:#064e3b
+  classDef ext fill:#eef2ff,stroke:#6366f1,color:#1e1b4b
+  classDef store fill:#fff7ed,stroke:#ea580c,color:#431407
+  class MOD core
+  class API,CLS ext
+  class FILES,STORE store
+```
+
+What crosses each boundary:
+
+- **Claude Code and Router.** Events go in. A changed `model` and `effort`, or an unchanged request, comes out. Router does not use Claude's credentials.
+- **Router and the classifier.** Clipped prompt and dialogue text goes out, with the classifier's own key. Tier, activity, phase and continuation come back. [Text sent to a classifier](#text-sent-to-a-classifier) has the limits.
+- **Router and the model provider.** Nothing. There is no gateway, port or helper process.
+- **Router and files.** Router reads the profile, project settings, agent definitions and the optional evidence overlay. The only file it writes is a trace export.
+- **Router and `$.store`.** Counts, labels, routes, holds and preferences. The exception to "no text" is the first 300 characters of an API error message in a `failure` row.
 
 ## Request flow
 
 ```mermaid
 sequenceDiagram
-    autonumber
-    actor Dev as Developer
-    participant Code as Claude Code
-    participant Mod as Router Mod
-    participant Cls as Classifier
-    participant API as Model provider
-    Dev->>Code: Prompt
-    opt Subagent spawn
-        Code->>Mod: agent.spawn
-        Mod-->>Code: One model for the agent (on), or none (off)
-    end
-    Code->>Mod: turn.start and turn.step
-    alt Main conversation, routing on
-        Mod->>Cls: Current prompt and bounded dialogue
-        Cls-->>Mod: Tier and activity advice
-        Note over Mod: Apply votes, context fit, cache costs and failure rules
-        Mod-->>Code: Forward model and effort
-    else Routing off, subagent, or unavailable
-        Mod-->>Code: Forward model and effort unchanged
-    end
-    Code->>API: Native authenticated request
-    API-->>Code: Response stream and usage
-    Code-->>Mod: Main step result
-    Mod-->>Dev: Status band and details pane
+  autonumber
+  actor Dev as Developer
+  participant CC as Claude Code
+  participant Mod as Router
+  participant Cls as Classifier
+  participant API as Provider
+  Dev->>CC: Prompt
+  CC->>Mod: prompt.submit, turn.start
+  Note over Mod: Keep the origin<br/>Fix the config
+  CC->>Mod: turn.step 0
+  Mod->>Cls: Bounded text and questions
+  Cls-->>Mod: Structured advice
+  Note over Mod: Decide<br/>Write the loop
+  Mod-->>CC: next(e) with model and effort
+  CC->>API: Request
+  API-->>CC: Response and usage
+  CC-->>Mod: Step result
+  Note over Mod: Record cache<br/>and usage
+  loop Each tool continuation
+    CC->>Mod: turn.step n
+    Note over Mod: Review, observed<br/>work, context fit
+    Mod-->>CC: next(e), same or new route
+  end
+  CC->>Mod: turn.complete
+  Note over Mod: Write counts<br/>and rows
 ```
 
-The Mod does not construct an Anthropic request or proxy its response. Claude Code owns authentication, request fields, streaming, tools, model fallback, and its native usage ledger. No local gateway process or port is part of the runtime. The Ollama classifier calls an Ollama server that you run; the Mod starts none.
+| Event | What the hook does |
+| --- | --- |
+| `session.start` | Loads the settings, then reads `$.store` records from a timer so the start does not wait |
+| `prompt.submit` | Remembers the prompt's origin. The prompt passes unchanged |
+| `turn.start` | Fixes the turn's config and routing mode, and drops the cached account holds |
+| `turn.step` | Routes a main step. A subagent step passes unchanged |
+| `agent.spawn` | Chooses one model for a [subagent](#subagents) |
+| `turn.complete` | Ends reviews, places the route line, writes the records, and can run a failed turn again |
+| `classic.StopFailure` | Classifies an API error and holds a model or an account |
+| `session.compact` | Resets the history evidence after a committed main compaction |
+| `session.end` | Flushes counts and traces |
+| `/model`, `config.set`, `classic.PostModelSwitch` | Turns routing off after a person selects a model |
+| `ui.render` | Draws the band, pane, route line, footer label and spinner text |
 
-For a main turn, the active classifier receives the current prompt and recent user/assistant text. The history extraction excludes system messages, tool-call inputs and tool-result blocks. On the first classifier request for a progress turn (`task-notification`, `observer`, `observer-activity`, or `auto-continuation`), Router can send a retained goal in place of the current prompt and put the incoming text last in the recent dialogue, even with activity routing off. A [background review](user-guide.md#changes-during-a-task) can send the stored turn prompt again, including a retained goal used as that prompt, with recent dialogue rebuilt from the current transcript. Activity routing on can add separate active-goal and current-step fields when available. A retained goal can be older than the recent dialogue. `context.recentTurns` caps the dialogue entries (default six); `context.maxTextChars` caps each text (default 1,200 characters). A classified [subagent spawn](#subagents) sends its bounded description and prompt instead.
+A turn is classified once, at its first step. Later steps reuse the decision. Every `reviewEveryRequests` requests, a background review asks again, and no step waits for it.
 
-By default, Router replaces recognized secret patterns in these classifier text fields with `[redacted]` after clipping; this can miss secrets, including fragments of tokens split by clipping.
+### Text sent to a classifier
 
-Only the active classifier is asked. By default Jev sends text to `api.typesafe.ai`, the Clef variants to Cloudflare Workers AI, OpenAI to `api.openai.com`, and the Valar classifiers to `api.valarhq.ai`. Ollama's default endpoint is loopback. A trusted profile can override the destination. **Sends** displays `this machine` for the parsed hostnames `localhost`, `127.0.0.1`, and `[::1]`. For other destinations it shows the URL's host, including any non-default port, with hostname placeholders replaced by `configured`. The Jev, Cloudflare, OpenAI, and Valar keys are sensitive plugin options; the Cloudflare account ID is a plain one that fills the endpoint. Ollama takes no key by default. The Mod does not inherit Claude's execution credentials.
+Only the active classifier receives text. The hook reads the transcript, and `stateOf` in `lib/classifier-apis.mjs` builds these fields:
 
-Each classifier names its wire protocol, `api`, and `classifier-apis.mjs` holds one adapter per protocol. `system-one` (Jev, Clef 2, Clef Flash, Clef Omni, Valar Joey and Valar Elephant) sends the typed `state` and `questions` request and reads `answers.route`; Cloudflare's REST API wraps that answer in `{ result, success, errors }`, which the parser unwraps. `openai-decisions` (OpenAI) sends the state as `input` text and reads a `choice` answer plus a `predicate` for the continuation. `ollama` asks for one letter with thinking off and reads the log-probability of each letter from the top 20 candidates. A letter's probability is its share of the letters found there; a letter missing from the list counts as zero. The Ollama adapter asks no continuation question, so `continuation` is null there. Every adapter returns the common advice shape. Ollama has neither phase nor continuity; it uses the goal's route and does not retain a cross-turn goal anchor.
+| Field | Content | Sent when |
+| --- | --- | --- |
+| `currentRequest` | The turn's prompt | Always |
+| `recentDialogue` | The newest user and assistant text before it, with roles | Main turns and reviews |
+| `activeGoal` | The last prompt that set a goal in this session | Activity routing is on, and a goal exists |
+| `currentStep` | The prompt. On a progress turn, the report. In a review, the newest assistant text of the turn | Activity routing is on |
 
-Advice carries `activity` (the task goal) and optional `phase`, each with a choice and probabilities. The effective routing activity can differ from the goal for bounded command phases. Protocols ask them independently:
+- `context.recentTurns` limits the dialogue (default 6 entries). `context.maxTextChars` limits each text (default 1,200 characters). A longer text keeps its head and its tail.
+- System messages, system reminders, tool inputs, tool results and images are never sent.
+- After clipping, [secret patterns](configuration.md#classifier-secret-redaction) become `[redacted]`. This can miss a secret, for example one that clipping cut.
+- A progress turn (`task-notification`, `observer`, `observer-activity`, `auto-continuation`) sends the active goal as `currentRequest` and the report as the newest dialogue entry. This also applies with activity routing off.
+- A subagent spawn sends its description and prompt as one clipped text, with no dialogue.
+- `system-one` requests also carry the model alias and effort of each tier's base route.
 
-| Protocol           | How the activity is asked                                                                                                                        |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `system-one`       | Independent `activity` (goal) and `phase` choice questions in the same request.                                                                  |
-| `openai-decisions` | Independent goal and phase choices in `questions`.                                                                                               |
-| `ollama`           | A second request after the route answer, with the same system message and state prefix so Ollama can reuse its cache. Letters A to H, one token. |
+[Classifiers](configuration.md#classifiers) lists the destinations and keys.
 
-The activity is optional at every layer. An adapter reads a missing, malformed, or unknown activity answer as `activity: null` and keeps the strict parsing of the route answer. With `activityRouting: off` no adapter builds the activity question, so the request bodies are the ones 1.5 sent; a fixture test checks this. The criteria and instructions live in `classifier-contract.mjs` beside the tier ones, and describe the final task deliverable separately from the current step. Unknown phase answers never invent a command-only route. The classifier criteria keep showing the base route of each tier, not the activity overrides: the tier question is about difficulty.
+### Classifier protocols
 
-Claude Code builds each request for the model the Mod selects, so no request rewriting is needed. Checked on builds before 2.1.321, with Haiku 4.5, which no route runs now: Haiku 4.5 got its own thinking mode and a 32K output cap. On Claude Code 2.1.289, a billed chain of pinned turns (Opus, Haiku 4.5, Sonnet at `xhigh`, Sonnet, Haiku 4.5) used a tool on every turn over the previous models' history, and no request was rejected. Sonnet and Opus accepted histories above 589K input tokens. These checks cover tested requests. They do not prove every Claude Code feature combination.
+Each classifier names its wire protocol in `api`. One adapter per protocol returns the same advice shape.
+
+| `api` | Request | Tier | Continuation | Activity and phase |
+| --- | --- | --- | --- | --- |
+| `system-one` | Typed `state` and `questions` | Choice | Yes | Same request |
+| `openai-decisions` | State as JSON text in `input` | Choice | Yes, as a predicate | Same request |
+| `ollama` | Chat, one-letter answer, thinking off | Share of letter probabilities | No | Second request, activity only |
+
+A bad tier answer fails the request. A bad activity or phase answer becomes `null`, and the tier answer stands. With `activityRouting: off`, no adapter asks for activity or phase.
+
+### Prompt origin
+
+Only `prompt.submit` carries the origin. An idle prompt starts its turn inside `next(e)`, so that turn takes the origin. A queued prompt waits for a later turn with the same text. The queue holds 16 prompts for 10 minutes. An unmatched turn has origin `unknown`.
+
+A progress origin marks the turn as the same task. A goal origin, such as `composer` or `peer`, can replace the goal. The goal lives in memory only, so a resume or reload loses it.
 
 ## Responsibilities
 
-| Component                                             | Responsibility                                                                                                                              |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Native hooks](../hooks/native-router.mjs)            | Turn identity, controls, lifecycle, per-step rewrites, response observation, pane actions, and every host call.                             |
-| [Classifier contract](../lib/classifier-contract.mjs) | Route criteria and instructions shared by every protocol, credentials and endpoint filling, and retry rules.                                |
-| [Classifier APIs](../lib/classifier-apis.mjs)         | One adapter per wire protocol: request payload, answer validation, and the shared advice shape.                                             |
-| [Classifier client](../lib/classifier-client.mjs)     | Classifier HTTP, deadline, in-flight admission, and circuit breaker.                                                                        |
-| [Failover](../lib/failover.mjs)                       | What an API failure is, what it holds and for how long, which holds still run, and when one is retried.                                     |
-| [Holds](../lib/holds.mjs)                             | The running holds as rows for the pane, the band, the toast and `/router holds` and `/router release`.                                      |
-| [Router controller](../lib/route.mjs)                 | Context fit, model identity, engine fallback, cache observations, one-turn pins, and the tier-and-activity cell.                            |
-| [Activity rules](../lib/activity.mjs)                 | Which activity applies, how two routes compare, and when a route change inside a tier is worth it.                                          |
-| [Activity stats](../lib/activity-stats.mjs)           | Session and stored activity counts, the tool-agreement table, and the per-turn record.                                                      |
-| [Facts](../lib/facts.mjs)                             | The turn's facts for policy, and the bucket of a finished turn from its tool calls.                                                         |
-| [Policy](../lib/policy.mjs)                           | Tier votes, escalation, and switching gates, for routes as well as tiers.                                                                   |
-| [Costs](../lib/cost.mjs)                              | Cache uncertainty bounds and switching estimates.                                                                                           |
-| [Session cost](../lib/costs.mjs)                      | One cost per period for every readout: main and subagents, against no routing, and how it is paid.                                          |
-| [Prices](../lib/prices.mjs)                           | Built-in list prices with each vendor's page and check date; rewritten by `scripts/check-prices.mjs`.                                       |
-| [Router view](../lib/view.mjs)                        | The view's initial shape and the usage readings each reply adds to it.                                                                      |
-| [Project routing](../lib/project-routing.mjs)         | Validation and composition of read-only project JSON and scoped plugin-store overrides; edit and conflict helpers.                          |
-| [Auto engine](../lib/auto-engine.mjs)                 | The pure `auto` engine: demand, target and move from the classifier's answer and the costs. See [Automatic routing engine](auto-engine.md). |
-| [Auto route](../lib/auto-route.mjs)                   | The stateful main-turn adapter of the `auto` engine; table and shadow never enter it.                                                       |
-| [Modes](../lib/modes.mjs)                             | The routing modes: how `cost` and `quality` move each tier's route by one step.                                                             |
-| [Providers](../lib/providers.mjs)                     | The built-in provider presets (models, routes, subagent routes) and model-ID mapping.                                                       |
-| [Subagents](../lib/subagents.mjs)                     | One model per subagent at spawn, why a spawn passes through, and the counts that show what it saved.                                        |
-| [Subcommands](../lib/subcommands.mjs)                 | The words `/router` takes: one table for the command, its argument hint and the prompt's typeahead.                                         |
-| [Route line](../lib/route-line.mjs)                   | Which turns leave a route line in the transcript, and what it records.                                                                      |
-| [Panel](../lib/panel.mjs)                             | The tab table (id, hotkey, label, model, renderers) and `renderPanel`, which draws the pane for the surface.                                |
-| [Router band](../lib/band.mjs)                        | `renderBand` and `renderRouteLine`, which draw the band and the route line for the surface, and route-change toasts.                        |
-| [UI](../lib/ui/)                                      | What the band and the pane show: models (plain data), one renderer per surface kind, and every colour. See [UI layout](#ui-layout).         |
-| Claude Code                                           | API requests, tools, authentication, stream output, and usage ledger.                                                                       |
+```mermaid
+flowchart TD
+  HOOK["hooks/native-router.mjs<br/>every $ call"]
+  HOOK --> UI["UI<br/>panel, band, lib/ui"]
+  HOOK --> AUTO["Auto engine<br/>auto-route, auto-engine"]
+  HOOK --> CLS["Classifier<br/>client, apis, contract"]
+  HOOK --> REC["Records<br/>ledgers, usage, decisions"]
+  UI --> REC
+  AUTO --> TURN["Turn decision<br/>route, policy, activity, cost"]
+  REC --> TURN
+  TURN --> CFG["Config<br/>config, providers, prices"]
+  CLS --> CFG
+  OFF["Offline scripts<br/>replay, evidence"] --> AUTO
+  classDef core fill:#ecfdf5,stroke:#059669,color:#064e3b
+  classDef store fill:#fff7ed,stroke:#ea580c,color:#431407
+  classDef stay fill:#f1f5f9,stroke:#64748b,color:#0f172a
+  class HOOK,AUTO,TURN,CLS core
+  class REC store
+  class OFF,CFG,UI stay
+```
 
-Every function that takes the engine interface `$` lives in the hooks module: the engine does not follow `$` across an import, so the modules in `lib/` stay pure.
+The arrows show the main imports. Every function that takes `$` stays in the hook file. `lib/` is pure and keeps no module state. [CONTRIBUTING.md](../CONTRIBUTING.md#architecture) has the layering rules.
 
-Node.js is not part of routing. It is used for development, the optional configuration migration, and the classifier probe.
+| Module in `lib/` | Responsibility |
+| --- | --- |
+| **Turn decision** | |
+| `route.mjs` | The main-loop state, the table decision, context fit, stand-ins and cache observations |
+| `policy.mjs` | Tier votes, escalation, cash gate and the outage count |
+| `activity.mjs` | The activity that applies, route order and moves inside a tier |
+| `modes.mjs` | The one-step route change of `cost` and `quality` |
+| `keywords.mjs` | Prompt keywords and the moves that they make |
+| `effort-override.mjs`, `effort-route.mjs` | `/router effort` for one turn |
+| `facts.mjs` | Dialogue, repeated failures, checkpoints and observed work from the transcript |
+| `cost.mjs` | Rates, cache keys, cost bounds and switch costs |
+| **Auto engine** | |
+| `auto-engine.mjs`, `auto-route.mjs` | The [auto engine](auto-engine.md) and its adapter |
+| `route-evidence.mjs`, `capability-gaps.mjs` | The candidate list, and the unrated routes that the pane names |
+| **Classifier** | |
+| `classifier-contract.mjs` | Questions, criteria, credentials and retry limits |
+| `classifier-apis.mjs` | One adapter per wire protocol |
+| `classifier-client.mjs` | Deadline, in-flight slot and pause |
+| `redact.mjs` | Secret patterns |
+| **Failover and subagents** | |
+| `failover.mjs` | What an API error holds, for how long, and when to probe |
+| `holds.mjs` | Holds as the pane, band and commands name them |
+| `subagents.mjs` | The spawn decision and its counts |
+| **Config** | |
+| `config.mjs` | Defaults, validation and `MIN_CLAUDE_CODE` |
+| `project-routing.mjs` | Project files and pane overrides on top of the profile |
+| `providers.mjs`, `prices.mjs` | Provider presets and list prices |
+| `evidence.mjs`, `evidence-apply.mjs` | Bundled capability data and the private overlay |
+| **Records** | |
+| `decisions.mjs` | Decision rows and prompt origins |
+| `usage.mjs`, `savings.mjs`, `costs.mjs` | Priced replies by day, the no-routing comparison, and one cost for every readout |
+| `activity-stats.mjs` | Activity, latency and cheaper-move counts |
+| `ledgers.mjs`, `ledger-fold.mjs`, `records.mjs` | Record kinds, reset rules and archives |
+| `replay-trace.mjs`, `trace-codec.mjs` | Shadow traces and their stored form |
+| **UI** | |
+| `view.mjs` | The view state that the band and pane draw |
+| `panel.mjs`, `band.mjs`, `route-line.mjs` | Entry points for the pane, band and route line |
+| `display.mjs` | Words for reasons, errors and models |
+| `subcommands.mjs` | The one table of `/router` words |
+| `probe-results.mjs` | Classifier probe figures, generated |
+| **Offline** | |
+| `replay.mjs` | Trace replay |
+| `evidence-aa.mjs`, `evidence-probe.mjs`, `evidence-report.mjs`, `codex-evidence.mjs` | Evidence import, probe and coverage |
 
 ## UI layout
 
-The band, the pane and the route line are built in three steps: the router state becomes a model, a renderer turns the model into elements, and the host draws them. All of it is under `lib/ui/`, with two entry points, `renderPanel` in `lib/panel.mjs` and `renderBand` (and `renderRouteLine`) in `lib/band.mjs`.
+The router state becomes a model, a renderer turns the model into elements, and Claude Code draws them.
 
+```mermaid
+flowchart LR
+  V["View, config,<br/>usage"] --> M["lib/ui/model/<br/>plain data"]
+  M --> S{"e.surface"}
+  S -->|"terminal or none"| T["lib/ui/terminal/"]
+  S -->|"desktop, vscode,<br/>mobile"| G["lib/ui/graphical/"]
+  G -->|"throws"| T
+  classDef core fill:#ecfdf5,stroke:#059669,color:#064e3b
+  class M,T,G core
 ```
-lib/ui/tokens.mjs        every colour, by tone, and the surface helpers (isGraphical, toneColor)
-lib/ui/fallback.mjs      orTerminal: the terminal tree when a graphical renderer throws
-lib/ui/model/            plain data, no elements and no widths: now, routes, policy, classifier, usage (with
-                         usage-breakdown, usage-agents, usage-shared), frame (notices, save bar, help, key help),
-                         draft (the Routes and Policy draft), band (segments, fitting, agent rows), format
-lib/ui/terminal/         kit.mjs, frame.mjs, band.mjs, wrap.mjs and one renderer per tab
-lib/ui/graphical/        kit.mjs, frame.mjs, band.mjs, charts.mjs, meter.mjs, squares.mjs and one renderer per tab
-```
 
-**Surface dispatch.** Every `ui.render` event carries `e.surface`, which the hook passes on. `terminal`, or no surface, picks the terminal tree. `desktop`, `vscode` and `mobile` pick the graphical tree, which is one tree for all three. If a graphical renderer throws and the caller passed `onFallback`, `orTerminal` hands it the error and draws the terminal tree; the hook's callback writes the error to the debug log. Without `onFallback` the throw propagates, so a test sees a broken renderer instead of the terminal tree standing in for it. The terminal's own throw is never caught.
+- **Model.** It decides every condition, word and number. If the words differ by surface, it holds a `{ terminal, graphical }` pair. A tab renderer reads only its model.
+- **Band.** `model/band.mjs` returns segments with a priority, and `fitSegments` drops the lowest when the row is narrow. The terminal band also reads the config and view for its hover controls.
+- **Fallback.** If a graphical renderer throws, `orTerminal` logs the error and draws the terminal tree. Without an `onFallback` callback the error passes through, so a test fails.
+- **Color.** `lib/ui/tokens.mjs` is the only file with colors. A model names a tone. Theme tones use Claude Code theme keys. Tiers, model families and activities use hex values.
+- **Width.** From 72 columns (`PANEL_COLUMNS`) the terminal pane draws its sections in boxes.
+- **State.** `ui.render` writes nothing. The hook owns the view and binds the actions.
 
-**Data flow.** `renderPanel` builds a context from the config, the stored view, the usage readings and `e.surface`. The selected tab's `modelOf` turns it into a model in which every condition, word and number format is already decided; where the words differ by surface the model holds a `{ terminal, graphical }` pair. The renderer only lays the model out with its kit. On the terminal, `kit.panel` puts a section (a Now block, the Policy controls, the active classifier) in a single-line box from 72 columns (`PANEL_COLUMNS`) or with no width, and `kit.inner` gives its lines the box's inner width; a narrower pane gets the plain lines. A tab renderer never reads `view` or the config; if it needs a fact, the model carries it. The frame (header, tabs, notices slot, save bar) has its own model, `frameOf`, and its own renderer per surface kind. The band follows the same idea with less separation: `lib/ui/model/band.mjs` returns segments of parts with a priority (`bandSegments`, `sessionSegments`, `agentSegments`, `routeLineSegments`), and `fitSegments` drops them by priority to fit `columns`. The terminal band draws the segments, adds Router in brackets only where that costs no reading or hover control, adds the hover controls as absolutely placed Boxes, and still takes `config` and `view` for those controls; the graphical band splits the segments into a left group that shrinks and a right group that never does. A graphical band never adds anything on hover.
-
-**State.** `lib/ui/` keeps no module state. A function takes the elements it draws with (`$.ui.resolve(e)` in the hook), the model, and the actions it binds to a `Button` or `Select`; the hook owns the view, the config and every host call.
-
-**Colour.** `lib/ui/tokens.mjs` is the one place a colour is written. A model names a tone (`primary`, `muted`, `accent`, `success`, `warning`, `danger`, `activity`, `tier:<tier>` or `model:<family>`); the kit turns it into a colour with `toneColor(tone, surface)`. The terminal and the graphical surfaces draw the six theme tones as Claude Code theme keys (`text`, `subtle`, `suggestion`, `success`, `warning`, `error`), so the person's theme, light or dark, decides them. Tiers, model families and the activity have no theme key and are hexes, with a mid-lightness set on a graphical surface so each reads on a white and a dark ground. An `Svg` cannot take a theme key, so its colours are hexes from the same file (`svgColor`). A renderer that wrote its own colour would escape the theme and the contrast checks in `test/ui-tokens.test.mjs`.
+The [user guide](user-guide.md#open-the-router-pane) explains what each screen shows.
 
 ## Decision and context
 
-A logical turn is classified at its first step, and again every `reviewEveryRequests` requests in the background (see Review inside a turn below). Other tool continuations reuse the decision and add no votes. Before each step, the controller checks whether the selected model still fits after new tool output.
-Auto filters each main-request candidate against the native session model's history contract before ranking. Table and Shadow instead check the cell selected by policy, then check any refit or stand-in before applying it; an incompatible selected cell is blocked rather than replaced by a different compatible cell. If either model requires its own history, only the same physical model is compatible. The same history check guards observed moves, escalation, context and image refits, and stand-ins; incompatible routes are skipped or blocked, never substituted across the boundary. A held model may use an ordinary stand-in only when that candidate is itself eligible, unheld and history-compatible; the held model is never retried. When no compatible eligible route exists, normal no-route handling keeps Claude Code's request unless Auto excludes the native model; then the step stops without sending a request.
+[Routing](routing.md) owns the rules that users see. This section maps them to code. It describes the `table` engine. `shadow` sends the same route and adds a proposal. [Auto engine](auto-engine.md) covers `auto`.
 
-Repeated tool-error escalation needs matching non-empty error output and an intervening edit attempt within a 40-message lookback. An edit attempt is an Edit, Write, MultiEdit or NotebookEdit call, or a Bash command that writes a file (`sed -i`, `perl -i`, a redirect, `tee`, `patch`, `git apply`), made after the first error and before the call that produced the second, including one earlier in the same step. Rerunning, reading or installing does not count, and the failing call itself is never the attempt. A bounded fingerprint covers the full output, not only the runner header. It removes ANSI colors, normalizes line endings, and normalizes source positions in stack frames and TAP `location` fields. TAP durations and Jest `✕ ... (N ms)` timings are also normalized. Other test names, case, whitespace, and numeric error values are kept. Unrecognized runner noise remains part of the signature: changed output can miss a repeat rather than trigger a false escalation.
+```mermaid
+flowchart TD
+  P{{"Tier pin?"}} -->|"no"| E{{"New repeated<br/>failure?"}}
+  E -->|"no"| V{{"Votes and<br/>support bar"}}
+  P -->|"yes"| PIN["The tier's<br/>configured route"]
+  E -->|"yes"| UP["Stronger tier"]
+  V -->|"up"| UP
+  V -->|"down"| DOWN["Cheaper tier"]
+  V -->|"same, pending,<br/>hold, no answer"| L["Same tier:<br/>activity route"]
+  PIN --> F{{"Fit checks"}}
+  UP --> F
+  DOWN --> F
+  L --> F
+  F -->|"pass"| R["Send the route"]
+  F -->|"fail"| ALT["Stand-in or<br/>session model"]
+  classDef core fill:#ecfdf5,stroke:#059669,color:#064e3b
+  classDef stay fill:#f1f5f9,stroke:#64748b,color:#0f172a
+  classDef up fill:#fef3c7,stroke:#d97706,color:#451a03
+  classDef down fill:#e0f2fe,stroke:#0284c7,color:#082f49
+  class PIN,L,R core
+  class ALT stay
+  class UP up
+  class DOWN down
+```
 
-An upgrade or downgrade needs a streak of supporting votes (`upgradeVotes`, `downgradeVotes`), because staying keeps a warm cache. A downgrade lands on the cheapest tier from the choice up to just below the incumbent whose mass at or below it, with its streak, clears that tier's bar: a split answer (micro 0.63, low 0.3) on `high` moves to `low` rather than waiting for `micro` alone, and a cold candidate can give way to a warm one in between, such as the same model at a lower effort. Before the first measured reply of a history (session start, clear, rewind, committed compaction), no cache from it exists yet, so one vote is enough. The mass bars, the cash gate, escalation and holds apply as usual. On the same task (`sameTaskOf`: a review inside a turn, a turn whose prompt has a progress origin, or a prompt with advice `continuation` at or above `continuationMass`) an upgrade proceeds as usual, but a downgrade that has its votes stays as `downgrade-held` until `facts.downAllowed`: at least `minDwellRequests` requests since the last model change (`loop.switchedAt`), and a checkpoint since then (`completedSince`). A passing verification command (`verifiedSince`: a Bash test, build, lint or type-check run) counts only while it remains fresh: newer edits, writes, delegation or ambiguous/failed/background checks can invalidate it. Without one, the running route's activity decides: for `ops` the last command that ran something succeeded with no edit or delegation since, for `docs` the last edit succeeded and touched only doc paths with no command run beside it, and for `explore`, `plan` and `review` a turn finished with nothing edited, written, run or delegated and no error as the last tool result. `code`, `debug` and a route with no activity need the passed check, and a check that ran in any form (chained, redirected, piped, after `;` or `||`, in the background) without passing last blocks every shortcut (`runsAnyCheck`). Each rule asks for a success it can see; the absence of an edit alone is never evidence.
+| Stage | Function | Reasons |
+| --- | --- | --- |
+| Pin, keyword | `chooseCell` in `route.mjs` | `pinned`, the keyword |
+| Tier | `decide` in `policy.mjs` | `escalation`, `hold`, `no-advice`, `uncertain`, `same-tier`, `jump`, `upgrade`, `upgrade-pending`, `downgrade`, `downgrade-pending`, `downgrade-held`, `cash-gate` |
+| Activity route | `lateralMove` in `activity.mjs` | `activity-up`, `activity-down`, `activity-pending`, `downgrade-held`, `cash-gate`, `hold` |
+| Fit | `routeTurn` in `route.mjs` | `context-fit`, `context-unknown`, `context-full`, `model-held`, `model-unavailable`, `history-incompatible` |
+| Outage | `onOwnModel` in `route.mjs` | `classifier-unavailable` |
 
-The checkpoint cursor is an index into the same normalized API-message array passed to the completion check, captured at the actual route-change boundary. The host message count can signal a history shrink; it cannot be converted into a normalized cursor. A switch during a turn updates the prefix signature when Router has a normalized snapshot. At the next turn, Router compares that local signature to detect a different branch even when the count did not shrink. A replacement resets cache evidence, votes and checkpoints as a rewind does. The trace carries only the replacement flag. A route switch invalidates the old checkpoint before dispatch, so an interrupted response cannot leave it usable. Compaction, rewind, an unreadable transcript or a missing/mismatched cursor withholds the same-task downgrade shortcut. Replay reconstructs its own cursor from text-free progress indexes. Without a normalized cursor, replay cannot use the checkpoint shortcut. Separately, `coverage.historyCompatibility.unverifiedLegacySessions` counts traces whose initial snapshot cannot establish the catalog’s history restrictions.
+Rules that the chart does not show:
 
-A move to a smaller context window needs a main-response measurement from the current history and Claude's local context estimate. The router uses the larger available reading and reserves 20% of the model window. If it cannot establish fit, it keeps the current model with `context-unknown`. It does not infer token count from character count.
+- **Cell and route.** A cell is a tier and an activity. The route is the tier's base route with the activity's override on top. Two cells with the same model and effort never switch.
+- **Route in use.** The loop keeps the route that the last decision ran (`loop.route`). A mode change or a route edit reaches the request only through a gate.
+- **Route order.** `compareRoutes` orders by declared `strength`, then by effort. A pair that it cannot order counts as a move up, so it needs evidence.
+- **Escalation** goes to the lowest higher tier whose route is stronger than the running one. If no tier helps, the failure stays unused.
+- **Cash gate.** It blocks a cold write above `cashCapUsd` to a `credits` model. A blocked upgrade or escalation goes to the strongest plan tier, if that tier is above the current one.
+- **First reply.** Before the history has a measured reply, there is no cache to protect. One vote is enough.
+- **Keyword.** The classifier still answers. The keyword then moves the tier or effort past the switching gates, but not past the fit checks. It serves one turn.
+- **Session model without a tier.** The loop starts at `baselineTier`, but records the model itself as the route in use.
 
-An explicit context-window failure marks that model ineligible until the next history reset. An engine fallback suspends rewriting for the rest of the turn. The router sends a request again only for a model on probation (below).
+### Support bar
 
-A main turn that ends on an API error (`classic.StopFailure`) is classified (`classifyFailure`, `lib/failover.mjs`) from the plan readings, the error's text (`error_details`, else `last_assistant_message`) and the error word, into one of four kinds. A text that names a plan window is never read as a spend cap or a balance (a `billing_error` stays `balance`); a spend cap is matched before a balance. An `availability` failure (`overloaded`, `server_error`, `model_not_found`, a `rate_limit` with no quota signal, or a plan `rate_limit` that names credits) holds the model of the last main request in `loop.held` for a fixed time that doubles per consecutive failed retry, to an hour. A `window` needs the failed model on the plan account and every plan-billed model in that one account (`planAccountsOf`), since only the Claude plan reports window readings; a session that also pays credits qualifies. A `window`, `calendar` or `balance` failure holds the model's account instead, written to `$.store` under `holds/<account>` so a new session and a restart see it; the hook reads these holds at turn start and `lib/` receives them as data. Other errors are not the model's and hold nothing. A `calendar` or `balance` hold also carries `probeAt`: once it passes (`dueProbes`), the hook leaves that account out of the holds it gives main routing, while spawns and the views still read it. A main request sent to it is the probe: one that resolves with no reply writes `probeFailed` (the wait doubles from an hour to a day, counted in `streak`; a later failure on the running hold, a subagent's too, keeps that wait and never counts as a failed probe, even once one is due). A main or agent reply ends the hold on the account of the model that answered, when that hold had been read by the time the request was sent and was not set after it. A reply that ends no hold reads no store; one that ends a hold reads it once more and keeps a newer hold visible at that read. The store has no conditional delete, so a hold another session writes between that read and the delete is lost. Under `table` and `shadow`, except for an effort override, a step whose request resolves with no reply (`stopReason` and `usage` null, not aborted) is sent once more when the model was on probation: its account's probe was due, or `loop.held` kept an ended `availability` hold for it. The hook holds it again (`probeFailed`, or `holdModel`, which doubles the time), routes the step around it with `continueRoute`, and, when that model can take over (`canTakeOver`: allowed, not held, able to take the images, history and context) and routing is still on in the same session and not aborted, writes a renewed model hold to the loop, sends that request, and observes its reply with the new hold. A renewed-hold write that loses to another write, or is rejected, sends nothing: the stand-in was chosen from a loop that may be stale. Unless the history is measured and the estimate known, `canTakeOver` refuses a window smaller than the running model's (the session model's for a native decision; one the config does not list states none, so no stand-in passes); with a known estimate it must also fit. Until an answer starts, a probation request's own engine items wait (`untilAnswered`): a failed request streams nothing else, and passed on they would record its API error in the turn and open Claude Code's usage-limit menu, so a step sent again drops them, and one with no stand-in passes them on as they came; the turn gets a `failure` row with the stand-in's `route` and no error word. Otherwise the empty reply stands. A model with no failure history is not sent again: a step does not see the error, and a request the provider refused must not move to another model. `auto` never sends a step again. A main failure that held something is also remembered with its turn id, and so is a main `turn.complete` with reason `error`: the engine raises the two in either order (live, `turn.complete` came first), and the failure keeps the turn and model that were current when its `StopFailure` arrived. Whichever comes second queues one `$.prompt.submit` naming the model and the cause, under every engine, when routing is on and a model can take the turn: under `table` and `shadow`, an unheld session model, or an unheld model the session may select (`availableModels`) that a tier route, an activity route or a held route's fallback chain runs (`selectableModels`); under `auto`, any configured model the session may select that is not held. Each candidate must also be history-compatible with the native session model. Unreadable settings queue nothing. At most 2 follow in a row, a count any other main turn end resets and a refused submission does not use. The submission is not awaited, since it resolves only when the queued turn starts. A `StopFailure` hook cannot submit, so when it comes second a `$.clock.after(0)` timer submits. In an interactive session Claude Code opens its usage-limit menu once per limit (`rateLimitType` and reset), and the menu holds the prompt queue: Stop and Esc both drop the router's prompt, and its `submit` never settles. The hold stands, so the person's next prompt runs on the stand-in; a later failure on the same limit in that session gets no menu and is run again. The `StopFailure` event carries neither the model nor a retry-after, so the hook keeps the last request's model, the stand-in's after a second try. At the next turn a cell whose route runs a held model (or a model of a held account) takes the first usable target of its `fallbacks` chain, a route that need not be in any tier; with no chain, or every target skipped, it falls back to the nearest tier, the stronger of two as near, at the turn's activity, skipping any switch into or out of a `requiresOwnHistory` model. The reason is `model-held`, and a chain's step is recorded in `decision.fallback`. That fallback serves the turn only, as a pin does: `lastRoute` and `loop.route` keep the held route, so the turn after the hold runs it again with no switching gate. That is so only when the cell's configured route runs a held model too. A held `loop.route` is not usable, so `routeTurn` rebuilds the incumbent from config; where `loop.route` was kept apart from config (a routing-mode change or a route edit since it was chosen, or `ownRoute` for a session model no tier routes to) and the configured route runs another model, the turn runs that route with its usual reason, `chooseRoute` stores it as `loop.route`, and the held route does not come back. The policy state also stays as it was, only the turn counted, so a failure whose escalation the hold turned away still escalates once it ends. A compaction keeps the holds. Inside a turn no move lands on a held model: `observedMove` keeps the running route, and `continueRoute` skips a held route for a context fit or an image tier as it skips an ineligible one. A running model that cannot run falls back to the session model unless that model is held; then the nearest tier that runs stands in, with reason `model-unavailable` and no fallback chain. Every engine writes holds; the reaction differs. The `auto` engine never selects a held model as its target and moves off a held incumbent with reason `forced`; the held ids it reads are named as candidates are priced, so a hold on the requested id also covers the dated snapshot a reply resolved it to, and a subagent spawn whose routed model is held keeps Claude Code's own model. Its fallback space is the catalog, not the `fallbacks` chains; when the hold ends, the ordinary gates decide whether the route moves back.
+A switch needs more support when it costs more. The bar is:
 
-## Activity routing
+```text
+bar = base + slope * tax / (tax + pivot)
+```
 
-The router decides on a _cell_: a tier and an activity. The route is `{ ...routes[tier], ...activities[activity][tier] }`; the (model, effort) pair, not the label, is what Claude Code receives and what owns a cache. Two cells that resolve to the same route never switch.
+The tax is the estimated extra cost of the switch, never below zero. Upgrades use `upgradeBase`, `upgradeSlope` and `upgradePivotUsd`. Downgrades use `downgradeMass`, `downgradeSlope` and `downgradePivotUsd`. For a downgrade, the tax is net of the savings over `downgradeHorizonTurns` turns. A `jump` skips this bar and the votes. It needs an answer two or more tiers up, with `jumpConfidence`.
 
-`chooseRoute` decides at a turn's first step, and again on each review answered inside the turn:
+### Context fit
 
-1. **Pin.** A pinned tier wins, with no activity: the pin's tier route.
-2. **Keyword.** A prompt keyword (`lib/keywords.mjs`), read at the turn's first step from a prompt whose origin is not a progress origin, never with a pin. `chooseCell` decides the cell as below, then moves its tier (`keywordTier`: one up or down, the top or the bottom) with the reason set to the keyword and no lateral rule. The cell's route comes from the turn's config, so the mode and the activity apply, and the incumbent's route is not kept. Fit and availability (step 6) still apply. `chooseRoute` moves the sent effort one listed level for `morethink` and `lessthink` (`keywordEffort`), except on a route that sends the session's effort, and so does `continueRoute` when a fit or a stand-in moves the turn. It records `decision.keyword` and keeps `lastRoute`, `loop.route` and the policy state as a pin does: `decide`'s votes, escalation and hold judged the pick the keyword replaced. `servesOneTurn` keeps reviews and observed moves off the turn. With `auto`, `autoRoute` runs the turn as a pin to the tier the keyword moves the advanced demand to, with the bounded-execute discount for a relative keyword (`pinDiscount`), keeps the mode margin and the activity, and saves the keyword and the discount with the pin for the turn's continuations. Its decision keeps the selected route and moves only the effort sent (`keywordSent`), and only to an eligible candidate: a hard constraint on the moved route, such as the cash cap, keeps the selected effort. Each continuation runs that route again while it stays eligible (`keepKeywordRoute`), so the move applies once, also where each effort keeps its own cache and the moved route is the warm one. Shadow traces record the keyword; the table replay passes it to `chooseRoute`, and the Auto replay runs the turn through the same `keywordPin`, `keepKeywordRoute` and `keywordSent` as `autoRoute`.
-3. **Activity.** Only in `on`; derive the route activity from the goal and a supported phase, with bounded verify/execute using `ops`. For goal `ops`, accepted reason/produce uses same-tier debug/code; report or unclear phase keeps an eligible continuation or considers the fresh generic baseline, without a new ops discount. Other goals keep goal routing when phase is unclear. Progress origins cannot justify downgrades. `off` uses none, and ignores the activity a turn in `on` ran with before the mode changed. With no advice, or advice without an activity answer, the incumbent's activity stays. On the same task (`sameTaskOf`; reviews and progress origins count as same-task even without a continuation answer, including Ollama) a label whose route at the incumbent tier is stronger applies at once, and a weaker one only with at least `downgradeMass` probability once `facts.downAllowed` holds; an unclear label keeps the running activity. Otherwise the activity with probability at least `activityMass` applies; below that, or for `uncertain`, there is none and the tier's base route is used.
-4. **Tier.** The tier policy runs as before, with every candidate tier priced at its route for the activity and the incumbent at the route it runs. Repeated tool errors move to the lowest tier above whose route is stronger than the running one, or sends a request that cannot be ordered against it. With no activity that is one tier up, as in 1.5. If no tier above helps, nothing escalates and the failure signature is kept.
-5. **Lateral move.** If the tier stays and the route would change, `lateralMove` decides. Routes order by declared model strength, then effort. Unknown ranks stay unordered regardless of tariffs; prices remain economics inputs. A session effort counts as the effort handed to Claude Code, not verified API-transmitted effort. Two routes that send the same request do not switch. A pair that cannot be ordered (unknown model strength or an unresolved/numeric effort) counts as a move up, so the base route is always reachable. A stronger route needs the activity's probability to clear the upgrade bar for its switching tax (a base route with no activity counts as probability 1). A cheaper route needs its downgrade tax to be paid back within `downgradeHorizonTurns`, except before the first measured reply of a history, when there is no cache to protect. The cash gate applies to both. The result is `activity-up`, `activity-down`, `activity-pending` (stay on the running route and its activity), `cash-gate`, or `hold`. While an escalation hold lasts, only a stronger route may be taken. One vote is enough for a proposed activity cell, but the labels remain model estimates, not observed facts. If the tier changes, the tier gates have already priced the new route, and no lateral rule applies.
-6. **Fit.** Context fit and model availability resolve through `route(tier, activity)`. A fallback tries the last cell, the native model's cell, then each tier with the activity. The last and the native cell count only when they carry no activity or the turn's; otherwise, or when nothing fits, the native model runs at the session effort.
+| Fact | Rule |
+| --- | --- |
+| Context size | The larger of the last usage and Claude Code's own estimate. There is no character-to-token fallback |
+| Room | A request may fill 80% of a window (`CONTEXT_FILL`) |
+| Unmeasured context | No move to a smaller window |
+| Model history | A model with `requiresOwnHistory` never shares a conversation with another model |
+| Images | A model with `imageInput: false` is skipped when the transcript has images |
+| Window exceeded | The model is ineligible until the next history reset |
 
-`decision.floorActivity` retains accepted ops reasoning/code intent separately from a protected physical ops cell.
-Equal physical pairs can adopt the semantic preference without a switch before tier policy. Nomination carries
-provenance through `chooseCell`/`decideCell`; lateral refusal restores the incumbent's accepted floor, not the proposed
-role. Same-label physical changes introduced by a new phase projection use min(goal, phase) support, not the support
-of 1 reserved for operator mode/config changes. Context/availability refits consume the post-gate accepted projection.
-Every configured alternative resolves its own floor provenance, including after an unmeasured-window restore or a
-last/native fallback. The existing rule for keeping the actual incumbent request remains separate and unchanged.
-`continueRoute` projects that accepted preference per tier when context/modality requires a new eligible route. The field belongs to the accepted
-turn decision: new advice recomputes it; history reset, observed upward supersession, pin/off and native-unavailable
-fallback clear it. Existing host session/generation/review fences still own when a decision can apply.
+### Transcript evidence
 
-**Observed move.** On each later step of the turn, `observedMove` reads the turn's tool calls since its prompt, or since the transcript snapshot of the last review applied inside the turn (`loop.observedFrom`), since the review already judged the earlier ones, (`observedActivity`: `code` after an edit to a non-doc file, `docs` after edits to doc files only, else `ops`, `read` or `talk`). When that activity's route at the decision's tier is stronger than the running one, the remaining steps take it, with reason `activity-up` and `lastActivity` set, so the next turn starts there. The tier is fitted to the context first, so the gates price the route that will run. It goes through `lateralMove` with probability 1: the tools are the evidence, so the switching tax never holds it back (the upgrade bar tops out near 0.9), and only the cash gate can. The turn's reply label (`turnActivities.label`) follows the move; the classifier's answer stays as recorded. It never moves down, and skips pinned turns and `off`. `canMoveUp` skips the transcript read when no activity's route at the tier is stronger, so a step on the strongest route costs nothing. A move to a smaller window waits for a measured context, as in `routeTurn`. Context fit and model availability then apply as for any continuation.
+`facts.mjs` reads tool calls and results. It sends none of them to the classifier.
 
-**Failed steps.** A `turn.step` failure before the request goes out sends the request as Claude Code built it; so do settings that cannot be read and a transcript that cannot be read at a turn's first decision. Only a decision that produced a route serves the turn's later steps; a failed, aborted or lost decision is made again at the next step. A hook failure at `session.start` or `turn.complete` passes the event through.
+| Evidence | Rule | Used for |
+| --- | --- | --- |
+| Repeated failure | The same normalized error twice in the last 40 messages, with an edit attempt between | Escalation |
+| Checkpoint | A fresh success after the last route change, by activity | A cheaper move on the same task |
+| Observed work | Files edited or commands run in this turn, after the last applied review | A stronger route in the same turn |
 
-**Review inside a turn.** Every `reviewEveryRequests` requests after the last classifier answer (`loop.reviewedAt`, counted in `loop.requests`), `reviewMidTurn` reads the transcript and asks the active classifier in the background, with the turn's prompt and recent dialogue and `facts.midTurn` set. The classifier reads text only: the dialogue holds user and assistant text, not tool calls, results or edits. The policy reads those itself (`observedMove`, repeated failures, `completedSince`). The step does not wait. Reviews ask through their own client per classifier, with their own failure count, 60-second pause and in-flight slot, so a review left in flight never makes the next turn's decision skip as busy, and review failures do not pause turn decisions. The first step after the answer arrives runs `chooseRoute` on it, before the observed move, with only the advice taken from the review: the checkpoint, context and cache facts are read at that step. Tier and activity move by the same rules as a continuation prompt: up on votes, down only past `downAllowed`. A pinned turn, a failed read or ask, an answer without advice, and an answer about a replaced history (another `generation`) change nothing; turn completion and session end abort a review in flight. `observeResponse` counts each request and records the request and message count at which the requested (model, effort) last changed (`switchedAt`); its request count starts dwell, and its normalized history cursor starts the verification window. A failed transcript read keeps the running route. A verification is a Bash command whose status is the check's: a checker (`pytest`, `tsc`, `eslint`, …) or a launcher whose subcommand names a check (`npm test`, `npm run lint`, `go test`, `make lint`, `uv run pytest`), alone or in an `&&` list. A pipeline, `;`, `||` or background job does not count, since its status can hide a failed check; neither do a `--version` or `--help` run, an option before the subcommand (`npm --prefix test install`), package names, paths and file names, nor a command Claude Code sent to the background, by request or after a timeout. The first response a loop serves also sets `switchedAt`, so checks from before the router chose a route do not count. When compaction or a rewind shortens the history, `prepareLoop` moves the raw lifecycle count `switchedAt.messageCount` to the new end, invalidates the normalized switch cursor, clears `observedFrom`, and preserves request-based dwell.
+Error text is compared by a hash. Colors, line numbers in stack frames and some timings are normalized first. Unknown noise stays, so a changed message counts as a new error.
 
-At session start the incumbent is the session's model. `cellForModel` looks for it in the base routes, baseline first, and only with `activityRouting: on` in the activity overrides too, so a session that starts on an override route keeps its cell until the classifier says otherwise. The start mode uses the same lookup: with `on`, a start model that only an override uses (Sonnet 5.5 on the defaults) starts with routing on. A session model with no cell (Fable 5.2 on the defaults, turned on with `/router on`) starts at `baselineTier`, but `emptyLoop` records the model itself, at the session's effort, as the route in use (`ownRoute`). So escalation, the switching tax and cache state compare against what ran, and the session leaves it through a gate: failure escalation to a stronger route, a tier switch the classifier supports (a jump or the upgrade votes, which carry no dwell), or `lateralMove` for a cheaper route, which waits for the dwell and a checkpoint on the same task. Until the first routed decision, a manual reply replaces that record with the model that served it (a model with a cell records none), so `/model` before `/router on` starts from the model in use. After routed turns, `/model` then `/router on` resumes the last routed route, as for any model.
+The checkpoint cursor is an index into the normalized API messages, taken when the route changed. Claude Code's message count cannot locate it. A compaction, rewind or unreadable transcript invalidates the cursor, and then the cheaper move waits. [Changes during a task](routing.md#changes-during-a-task) lists what counts as a checkpoint.
 
-## Routing modes
+### Later steps
 
-The routing mode (`lib/modes.mjs`) is a fixed transform of the configured routes, applied before policy. At `turn.start` the hook resolves the mode (session override in `$.store` `routing-mode:<session id>`, then the scoped store patch, hand-edited project-local patch, shared `.claude/router.json`, profile `mode` and `balanced`) and stores `applyMode(router.config, mode)` as the turn's config: every tier's and activity's route as `modeRoute` gives it, and `modes[mode].policy` over `policy`. Every later read of the turn (policy, escalation, cache keys, activity order, the request) uses that one table. `modeRoute` always starts from the configured routes, so a turn never steps from a route a mode already moved. `cost` takes the route of the tier below (at `low`, the `low` route without its activity override; never `micro`) when its model is cheaper per turn (`cheaperPerTurn` in `lib/cost.mjs`: the cache-read price, then the input price; the same order holds a same-task lateral move in `lib/activity.mjs`), else one listed effort level less, and `high` always keeps its model; `quality` one listed effort level more, else the tier above's route. `micro` and pins keep the configured route.
+Each later step of a turn runs these in order:
 
-**Route in use.** The loop keeps the route the last decision ran (`loop.route`, models key and effort) instead of rebuilding it from config. The incumbent's price, cache key and order come from it, and a decision that stays on the incumbent's cell keeps running it. So a mode change, or a route edit, reaches the request only through a gate: a tier switch, a taken lateral move, or a pin. A loop saved before 1.15 has no `loop.route` and rebuilds it once.
+1. **Review answer.** If a background review answered, `chooseRoute` runs on it as same-task advice. An answer about a replaced history is dropped.
+2. **Observed move.** `observedMove` can take a stronger route for the observed work. Only the cash gate and the fit checks can stop it.
+3. **Fit.** `continueRoute` keeps the route unless the context, images, model list or a hold rules it out.
 
-**Same-tier gate.** A mode can change the route without changing the tier or the activity. `lateralMove` therefore holds a cheaper route on the same task with `downgrade-held` until `facts.downAllowed` (dwell and a checkpoint), as a tier downgrade does, and the downgrade tax must still be paid back.
+Pinned and keyword turns skip steps 1 and 2. An outage turn skips all three. With `auto`, `continueProposal` replaces steps 2 and 3.
 
-The turn-start decision (`decideTurn`) writes `router decision {mode, modeSource, origin, classified, tier, reason, route, pinned}`, with `keyword` on a keyword turn, to the debug log (`$.ui.log`, `to: 'debug'`), with no prompt text, and the turn record, view and usage cells carry the mode.
+### Decision record
 
-**Prompt origin.** `turn.start` carries the prompt text but not its origin; `prompt.submit` carries `origin` (`PromptOrigin`), stamped by the engine. The hook keeps the kind (`originKind` in `lib/decisions.mjs`). An idle submission starts its turn inside `next(e)`, so that turn takes it; a submission queued behind a running turn waits (`queueOrigin`, at most 16 for at most 10 minutes) and names the later turn that starts with its text (`takeOrigin`), or expires when it was delivered into the running turn. Unmatched turns are `unknown` and route as before. A progress origin (`task-notification`, `observer`, `observer-activity`, `auto-continuation`) sets `facts.progress`, so the turn is the same task (`sameTaskOf`), and `progressInput` asks the classifier about the session's active goal, with the notification as the newest dialogue line. The goal is the last prompt from a goal origin (`composer`, `peer`, `plugin`, …), held in memory for the session only: after a resume or a reload a notification is asked about as it reads. `unclassified` and kinds a later engine adds route as before and leave the goal.
-
-**Decision record.** Each routed turn collects rows (`decisionRow`): its start, each applied review, each observed move, at most 10 per turn (`addTurnRow`), and at `turn.complete` an end row (`endRow`) with the turn's tool bucket, routed requests, priced requests and unpriced ones by cause. `flushDecisions` adds them to the session's own `decisions:v1:<session id>` record (newest 60 rows) under the reset marker, like the usage records. Session start deletes other sessions' records past 30 days or beyond the 20 newest (`prunedDecisions`), each read again before its delete. A start or review row whose reason is `upgrade`, `upgrade-pending`, `downgrade`, `downgrade-pending`, `downgrade-held`, `activity-up` or `activity-pending` also keeps the estimate's mass and threshold as `mass` and `bar`, rounded to two decimals, when the estimate has both. The mass is the one above the incumbent for a move up; for a move down the one at or below the target, and on `downgrade-pending` at or below the classifier's choice (`decide` reports that estimate, though a tier between the choice and the incumbent can be closer to its bar); for an activity move up the label's share, or 1 when the move needs no label (back to the tier's route, a route the config changed). A pending or held row can show a mass at or above its bar: the values are rounded, and the move can wait for its vote streak or its checkpoint. Other rows keep neither: a `jump` is weighed against `jumpConfidence`, a context or availability override keeps the estimate of the decision it replaced, an observed move takes no classifier mass, and a hold, a cash gate and a cheaper activity route judged on its cache write compare none. A lateral outcome replaces the reason and the estimate of a tier stay (`decideCell`), so a tier move held on a turn that also weighed an activity route shows the activity's reason and numbers, not its own. Rows hold labels, shares and counts, and no prompt or tool text; a `failure` row also keeps the first 300 characters of the API error's message (`FAILURE_DETAILS_CHARS`), whatever that message names. A row names the route the router chose, not necessarily the request or provider response that followed. An explicit `/router effort up|down` is recorded as a separate one-turn intervention, not an organic Auto effort choice. Existing in-turn route effort changes remain requested metadata, not proof that the engine sent or served that effort. `/router decisions [n]` prints the rows; **Delete history** deletes them. `experiments/mod-router/scripts/trace-eval.mjs` replays the gateway trace once per mode at tier level; it cannot replay moves inside a tier.
-
-The Now view presents the selected route separately from Auto or Shadow target and move details. Its bounded Candidates expansion uses the latest actual candidate assessment, including omissions; it is transient UI detail, not part of the decision record or replay. Table and explicit one-turn effort choices do not synthesize an assessment. Rendering remains read-only.
+Each routed turn collects rows: `start`, `review`, `observed`, `failure` and `end`. A turn keeps at most 10, and equal reviews merge into one row. `turn.complete` writes them to `$.store`. A row names the route that Router chose. It does not prove what the provider served. The [user guide](user-guide.md#routing-decisions) explains the printed form.
 
 ## State and controls
 
-At session start the hook resolves the launch root and active profile directory through `$.fs.stat({ resolve: true })`.
-It excludes home and profile aliases, and checks `.claude` and the two optional settings files separately before reading.
-The supported host checks and reads by path in separate calls. Link rejection is best effort, not a trust boundary
-against concurrent filesystem changes.
-`lib/project-routing.mjs` validates and applies sparse overrides over the already validated, evidence-enriched profile.
-The hook uses a versioned SHA-256 key over root, profile and provider in `$.store`, with a separate identity digest in
-the record. Only explicit pane or command actions mutate that record, never render or turns. The acknowledged config is
-held in memory and snapshotted for the next turn. Refresh reads the store; reload also re-reads files. Delete history
-never touches project preferences. Read/merge/write is serialized only within the Mod instance. Save and Undo check
-the revision or values they read, but the store has no conditional write. If two processes read before either writes,
-the last replacement wins, even for unrelated changes. The floor's host store can fall back from a rename to an
-in-place write and does not promise atomic replacement or crash durability.
+```mermaid
+stateDiagram-v2
+  state "Start rule" as Rule
+  state "Routing on" as On
+  state "One-turn pin" as Pin
+  state "Routing off" as Off
+  state "Unavailable" as Un
+  [*] --> Rule
+  Rule --> On: saved on, or listed model
+  Rule --> Off: saved off, or other model
+  Rule --> Un: start check fails
+  On --> Pin: pin or effort
+  Pin --> On: turn ends
+  On --> Off: /router off or person selects a model
+  Off --> On: /router on or /clear
+  Un --> Rule: fixed, then a new start or reload
+```
 
-`$.state` stores route decisions, response observations, and UI state for the active session. Version-checked writes reject stale turn results. A private in-memory view merges state writes during one dispatch because state reads are frozen for that dispatch.
+- **Start rule.** A saved mode wins. Otherwise routing starts on if a tier route runs the session model. An activity override also counts when activity routing is on. With `auto`, any model in the catalog counts.
+- **`/clear`** starts a new session ID with routing on. No `session.start` fires, so the start rule does not run.
+- **Unavailable** means an old Claude Code version, v0.8 gateway settings or a router file that does not load. Every request passes unchanged.
+- **Model switch by Claude Code.** A `PostModelSwitch` with source `auto` or `resume`, and a `/model` run by a plugin, leave routing on.
 
-Clear, branch, rewind, and committed compaction clear cache evidence and votes. A turn in progress keeps its route, pin, and any engine fallback. `/clear` starts the new session with routing on. A fresh session on a model that a configured tier routes to, or with activity routing `on` a model an activity override uses, starts with routing on. A fresh session on any other model starts with routing off, and the band names the reason. A saved mode the store cannot read counts as no saved mode: the start rule applies for the session, and the saved value is not overwritten. Session start sets the mode; the band and pane only read it, even when they draw first. Resume restores the selected session's saved mode. Hot reload retains valid `$.state`. Running `/model` turns routing off, including an explicit choice of the baseline. `/router on` resumes routing. `/router off` also turns routing off. Pins apply to the next turn and its tool continuations. The prior route resumes afterward.
+[Change routing](user-guide.md#change-routing) covers the controls.
 
-### Observed activity and stats
+### `$.state` keys
 
-Completed turns have tool buckets (`code`, `docs`, `shell`, `ops`, `check`, `read`, `talk`).
-They describe tools, not the semantic goal. Shell-written code, delegated work and unknown tools limit this oracle.
-[Evaluation](evaluation.md#tool-agreement) describes the many-to-many compatibility check.
+`$.state` belongs to the session. It survives a hot reload and has no delete.
 
-- **Session**: `activityStats` in the view counts turns, requests, tokens, priced replies/routes, switches and
-  tool compatibility. Its activity breakdown is the effective route activity, not necessarily the task goal.
-  The `activityContract` marker starts a fresh session counter series when the label contract changes.
-- **Across sessions**: `activity:goals:v1:<session id>` stores the raw goal-vs-tool confusion counts,
-  bounded run-length buckets, lateral moves and `since`. Records under the old
-  `activity:stats:v1` namespace remain stored but are not merged into this new series. They are removed only
-  by **Delete history**. Goal and old turn-label percentages are not one accuracy series.
-- **Metrics**: `activity:metrics:v1:<session id>` retains latency histograms, unpriced replies by cause,
-  and `afterDown` counts of cheaper moves, escalations, overrides and interruptions, even with activity routing off.
-  A cheaper move a review makes inside a turn is not watched. These are operational readings, not semantic accuracy.
+| Key | Owner | Content |
+| --- | --- | --- |
+| `view` | `updateView` | What the band and pane draw. `router.view` is its write-through cache |
+| `loops`, id `main` | The main step | Route in use, votes, cache observations, model holds, and `auto` and `shadow` state |
+| `lines`, id `rl-<turn>` | `placeRouteLine` | What one route line shows |
 
-Each key has one session writer. The view's `activityStore` and `activityMetrics` are read at session start
-and when the pane opens, then updated after a turn writes its record. The shared reset marker prevents an
-older held record from undoing another session's reset, subject to the existing millisecond/clock limits.
-**Delete history** clears old and new counters, metrics, usage and subagent records. No prompt text is stored.
-A failed transcript/store read loses that turn's counts and never fails generation. Activity routing off records
-no goal or tool-compatibility counts.
+Loop writes carry `ifVersion`. A write that lost to a newer one changes nothing, and its result is dropped. The `router` object in the hook holds the rest: turn configs, classifier clients, the goal and unwritten rows. A reload starts it over.
 
-### Routing vs no routing
+### `$.store` keys
 
-After each main reply, where the response is observed, `savings.mjs` prices the reply on the model that served it and the same tokens on "your model": the session's model and the effort Claude Code sent on the turn's first request. `compareModels` prices each reply against every model in `router.json` as "your model", at the session effort. Each keeps a simulated single cache in the loop under its models key in `yoursBy` (`{ total, at, onYours, model, effort }`), which a history reset clears; after an effort change the next reply finds it cold. Each reply also becomes a `replyEntry` in `usage.mjs`: its time, its cell `mode|activity|tier|modelId@effort` with the model that served it, its prices against the model selected then, its input, cache-read and output tokens, and what the same tokens cost on each model as yours. Models are kept by id, not by models key, because a key can later name another model. Until the turn ends its entries are also the view's `usageLive`; every readout (the two-row band, the Now and Usage tabs, `/router`) adds them to the record with `withReplies`, so they count the same replies at the same moment. At turn completion the entries leave `turnUsage` in the same tick they enter the held record, and every view write of the records carries `usageLive` with them, so a pane opened mid-write, a failed store write or a Reset counts a turn once or not at all, never twice. At turn completion `recordUsage` adds the turn's entries to the session's own `$.store` key `usage:v1:<session id>`, by local calendar day: per day the cells' nine sums, the what-if sums, the replies per your model, the routed cost per hour, the turns, and the route switches by tier and by activity, with `since`, the record's first write. Days older than 400 days leave the record when it is written. Each key has one writer, and Claude Code 2.1.296 writes one key under a file lock (observed in its code; the `$.store` types do not promise it), so sessions that finish turns at the same moment do not overwrite each other. The view's `usageStore` adds up two parts: every other session's key, read after a session starts and after the pane opens, both from a timer, so neither the start nor the press waits on it (one read at a time: a pane opened during one shares it; a turn writes its own record without waiting for it, and asks for one from a timer when the others were never read), and this session's record (`usageSession`), which the router reads once, holds in memory, adds each finished turn to and then writes, so a pane opened during that write counts the turn once. The kinds and the rules for that held record are in `lib/ledgers.mjs`; the hook only reads and writes. A stored record is checked against the store right before it is written (`checkDue`, `checkOwn`, `checkedHeld`) unless this session wrote it within the last day (`RECHECK_MS`, far less than the fold's settle window), which gave it a recent day; an activity or metrics record, which has no days, unless this session wrote its usage record within the last day, or, with no usage record stored, unless this session has written the record since it read it (a fold planned before may have deleted the usage record first). The check reads the record's stored value and the archive keys of its kind fresh, as only an archive lists what it holds. A record a fold took, or one an archive holds (a fold cut off after its write, below), starts over, and the archive keeps the old counts; otherwise the stored value is the record the turn adds to. On that read, `prunedUsage` names other sessions' records with no day in the last 400 days and, past 1,000 records, those whose last day is oldest; a record that does not read whole, such as one a later version wrote, is never named. Each named record is read again and deleted only if it has not changed, so a session that wrote its record since keeps it; with no conditional delete in `$.store`, a write between that read and the delete is still lost. A day that does not read is dropped, and the others stay. Claude Code reads the whole store file for every `$.store` call and runs one plugin's calls one at a time, so a read per session ever run grew slow and held every other store call behind it: bulk reads go 20 keys at a time (`getMany`), and after a session start (`refreshAfterStart`, from a timer), holding the lease `ledger:fold:v1`, the router folds other sessions' settled records of each kind into its own `<prefix>archive:<session id>` (`lib/ledger-fold.mjs`): records that read whole, of a dated kind (usage, subagents) with no day in the last 30 days, of an undated kind only for sessions whose usage record reads whole and has no such day (a session with no usage record is never folded), oldest first, up to 100 per kind and only when at least 8 qualify, in chunks of 10 one second apart. Each record is read again and left out if it changed; the archive is written before the records are deleted and lists them as `folded` (`[key, since, size]`) until their deletes are seen to finish, so a reader leaves a listed record still in the store out of the sums (`absorbedKeys`) and the next fold deletes it, and a fold skips a record another archive has come to hold since it planned; an archive taken into another keeps listing a record while that record's key is anywhere in the store, a session's own included, and a dated archive keeps only the last 400 days, as a session's own record does; the chain stops at a Reset. Every reader and merge takes an archive without that list (`withoutFolded`), as the activity and savings readers take no record with another field. The archive format and the plan (`foldChunks`) are pure, in `lib/ledger-fold.mjs`. A session that finds its stored record gone before it writes starts the record over, so a record folded while its session ran is not counted twice. The same chain deletes all but the newest 100 per-session `mode:` keys. The Usage tab sums the days of the chosen period (`summarize`); the period is kept across sessions in `usage:period`. Before these records each session kept undated totals in `savings:v1:<session id>`; they are no longer written, and the view's `savingsStore`, their sum, is added to the All period. **Delete history** first writes the time in `savings:reset:v1`, then deletes this session's own usage, savings, activity stats, metrics, subagent, decision and trace records at once, with the shared activity record from before 1.10.3, which has no first count for the marker to hide, and every other session's from a timer, a key at a time (`historyKeys`, `deleteUnless`), as the marker already empties them for every reader; each of those is read again first, and one whose `since` (a trace's `startedAt`) is at or after the reset, a session's record started over since, stays. A trace export leaves out traces that started before the marker, so one the timer has not reached is not exported. A record whose first reply is older than that time reads as empty, and each session reads the time before it adds a turn, so a session that still holds its record from before a Reset in another session drops it instead of writing it back. The comparison is by milliseconds: a record whose first reply has the reset's millisecond, or one written while the clock had moved back, still counts. A stored value of any other shape reads as empty. A reply with routing off or after an engine fallback is not counted, but it still moves your model's cache. A reply whose cache lifetime cannot be read loses its prices only, and your model's cache still follows it; a usage without rate limits prices writes at five minutes. No failure here fails the turn. `costs.mjs` turns a period's usage summary and its subagent summary into the one cost every readout shows (`periodCost`): the main thread and the subagents, their total, what no routing would have cost (your model on the main thread, Claude Code's pick for each subagent), and how the session pays, from the configured models' `billing` and Claude Code's plan windows. The band, the Now and Usage tabs and `/router` read it, so they show the same numbers at the same moment. [Evaluation](evaluation.md#routing-vs-no-routing) gives the method and its limits.
+`$.store` is one JSON file for all sessions of the plugin.
 
-Usage storage is version 3 under the same `usage:v1:<session id>` keys. Each day separates comparable `cells`
-from observed-only `uncompared` cells. Both retain reply counts, served-model cost and tokens; only comparable cells
-contribute to savings and What if. The unused comparison fields in observed-only arrays are zero placeholders,
-never a zero-cost baseline. `summarize().observed` combines both lanes for spend, counts and breakdowns while the
-existing top-level comparison totals remain separate. Live replies, daily/hourly trends, periods, merges and resets
-use the same separation. Version 1/2 records migrate on read without losing their comparison history. Previously
-omitted observed-only replies cannot be reconstructed. Older releases do not read version 3 records; they do not
-prune unreadable newer records.
+| Key | Content | Lifetime |
+| --- | --- | --- |
+| `mode:<session>` | Routing on or off | The newest 100 stay |
+| `routing-mode:<session>` | `/router mode` | Until `/router mode default` |
+| `project-routing:v1:<hash>` | Pane and command overrides for one project | Until cleared |
+| `holds/<account>` | An account hold | Until an answer, a release or a newer hold |
+| `usage:v1:<session>` | Priced replies by day | 400 days, 1,000 other sessions |
+| `subagents:v1:<session>` | Subagent counts by day | 400 days |
+| `activity:goals:v1:<session>` | Goal and tool counts | Until **Delete history** |
+| `activity:metrics:v1:<session>` | Latency, unpriced and cheaper-move counts | Until **Delete history** |
+| `<prefix>archive:<session>` | Folded records of finished sessions | As its kind |
+| `decisions:v1:<session>` | The newest 60 decision rows | 30 days, 20 other sessions |
+| `trace:v3:<session>` | Shadow trace | [Evaluation](evaluation.md#traces-and-replay) |
+| `savings:reset:v1` | Time of the last **Delete history** | Permanent |
+| `ledger:fold:v1` | Lease for folding | 2 minutes |
+| `band:detail`, `route:line`, `usage:period` | UI preferences | Permanent |
+| `notice:unavailable:<cause>` | Time of the last warning toast | Limits the toast to once in 24 hours |
 
-### Subagents
+`savings:v1:<session>` and `activity:stats:v1` are older records. Router only reads the first, and **Delete history** removes both.
 
-A subagent's model is chosen once, in the `agent.spawn` hook, before its cache exists. Its `turn.step` events pass through unchanged: a subagent runs on the 5-minute cache lifetime by default, and a switch between its steps would rewrite a 50,000–300,000-token context cold. The facts below are from the Claude Code 2.1.296 types (`AgentSpawnInput`, `HookBudget`) and a probe Mod's observed events, `experiments/mod-router/results/agent-spawn-probe.json`. The [plan](plans/2026-10-10-subagent-routing-plan.md#2-verified-facts) cites each one.
+### Store rules
 
-- A model the hook sets beats the agent's `model:` frontmatter and `CLAUDE_CODE_SUBAGENT_MODEL`. Frontmatter is not in the spawn input. The Agent call's own `model` is, as `e.model`.
-- Workflow `agent()` calls raise `agent.spawn` with `e.workflow`, and a model rewrite there applies (2.1.321, checked live). A resumed subagent raises it with `e.resume`; a hook can only refuse that, so `spawnAgent` returns `next(e)` at once.
-- The hook has 10 seconds of its own time. `$` calls do not count against it, but a `$.clock.sleep` does.
+- **One writer per key.** Each session writes only its own records. The view adds up all sessions.
+- **No compare-and-set.** Holds and project overrides have several writers. The last write wins. Save and Undo compare the record first, but two sessions can still overlap.
+- **Reads are slow.** Every call reads the whole file, and one plugin's calls run one at a time. Bulk reads go 20 keys at a time.
+- **Reset marker.** **Delete history** writes the marker first. A record that started before it reads as empty, even if its delete has not run.
+- **Folding.** After a start, one session with the lease folds settled records into its archive, 10 at a time. Settled means no recorded day in the last 30. The archive lists what it took until the deletes finish, so readers count each record once.
+- **Checked before a write.** A fold in another session can take this session's record. Router reads the record again when that is possible. A folded record starts over.
 
-`spawnAgent` in `hooks/native-router.mjs` passes the spawn through unchanged for a resume, a fork, a workflow agent that sets its own model (checked before the explicit test, since a workflow `agent({ model })` has `e.model` set) or whose `workflow-subagent` entry in `subagents.types` is `null`, which is routed by default, an explicit `e.model`, or a teammate (`passReason` in `lib/subagents.mjs`). Then `typeRoute` decides. A `subagents.types` entry wins; a key without a colon matches only the engine's built-in of that name. An unlisted built-in passes (`unlisted`), since its definition is not on disk. Any other agent is routed by its definition. `agentDefinition` finds the file once per provider and type in a session; a read that fails is tried again at the next spawn of the type. A plugin agent's `provider.plugin` is `plugin@marketplace`, the key of `<profile>/plugins/installed_plugins.json`, whose `installPath` entries hold `agents/*.md`. Other agents are looked up under the session's `.claude/agents`, then `<profile>/agents`. `agentFrontmatter` reads `name`, `model` and `modelRouting` from YAML or a one-line JSON object. No model, `inherit`, or `modelRouting: auto` is routed; any other model passes (`pinned`); a file not found, unreadable, or matches that disagree pass (`unknown`). A routed agent's type uses its models key, or for `classify` the active classifier is asked with the description and prompt alone, clipped to `context.maxTextChars`, with no history and no tool results. The answer maps to `subagents.heavy` when `P(high) ≥ heavyMass`, to `light` for an `explore` activity above `activityMass` or tier `micro`, else to `standard`. The spawn path has its own classifier client per classifier: its own failure count and pause, and no in-flight slot, so parallel spawns each get an answer and spawn failures never pause main-turn routing. Its deadline is the classifier's, capped at 3 seconds. That bounds how long a subagent waits to start. No advice, a missing key, a model `availableModels` blocks, or settings that cannot be read keep core's model. The router sends the configured full id, never an alias, because a family alias resolves to the parent's exact model when the families match. A `.catch` runs `next(e)`, so a failing hook spawns the agent as Claude Code would. Routing off (`/router off`, `/model`) or unavailable passes every spawn through and records nothing.
+### What resets what
 
-Every spawn in `on` gets a record keyed by `agentId`, from `next(e)`'s answer. Its replies are priced in `turn.step` (`addAgentReply`), on the model they ran on and on core's model as `coreModelOf` estimates it (the definition's own model, else `CLAUDE_CODE_SUBAGENT_MODEL` except for Explore and Plan without `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`, else `parentModel`). Cache writes are priced at the subagent lifetime (`subagentCacheTtl`). The spawn record also keeps `move` (`moveOf`): `up` or `down` when the routed model's declared strength rank is above or below core's, `moved` when either rank is unknown or both are equal, null for the same model. The record's counts go to this session's `$.store` key `subagents:v1:<session id>` at each of the agent's `turn.complete`s, and at session end for agents still running. Since 1.14.0 the value is version 2, by local calendar day like the usage records, and days past 400 leave it when it is written: per day, per type and per pass-through reason, the agents, requests, priced requests, respawns (a spawn of the type its parent loop finished one of in the last 10 minutes) and classifier failures, and per model id the agents ran on, the agents, the agents moved, up and down, the routed cost and core's. An agent counts on the day of its first flush; its later requests and cost on the day of each flush. A version 1 value has no days or models: it reads as `undated` agents and cost, which only the Session and All periods add. The records follow the usage records: one writer per key, the view's `subagentStore` is every session's sum and `subagentSession` this session's, and the same reset marker applies. **Delete history** clears them too. The view's `subagentsRunning` counts the agents with a record between a spawn or a step and their turn's end; it is in memory, so a reload starts it over. The band in a subagent's transcript reads the agent's record from memory too.
+| Event | Route and votes | Cache observations | Goal |
+| --- | --- | --- | --- |
+| `/clear` | New loop | New loop | Cleared |
+| Compaction, rewind, branch | Votes and checkpoints clear. The running turn keeps its route or pin | Cleared | Cleared |
+| Change to or from `auto` | Engine state clears | Kept | Cleared |
+| `/router off` | Kept for `table` and `shadow`, dropped for `auto` | Kept | Kept |
+| Hot reload | Kept | Kept | Cleared |
 
-## Classifier deadline and failure handling
+A compaction or rewind keeps the model holds.
 
-Each advice attempt has a total deadline, including any transient retry: 1,500 ms for Jev, 3,000 ms for Clef 2, Clef Flash, Clef Omni, OpenAI, Valar Joey and Valar Elephant, and 5,000 ms for Ollama by default. Ollama's first call after its model unloads can exceed that while the model loads. A timeout does not retry. `Retry-After` is honored only when it fits the remaining budget. Three launched failures pause the classifier for 60 seconds. Missing-key, missing-account, busy, and paused skips do not count as failures. The Ollama activity request is a second call inside the same deadline and the same in-flight slot. It is sent only when the route answer parsed and at least 300 ms remain, gets one attempt and no retry, and a timeout or error there returns the route advice with `activity: null`. It counts as no failure and never opens a pause. Each classifier has its own failure count, pause, and in-flight slot for turn decisions, and a separate slot with its own count and pause for mid-turn reviews. A turn that started under one classifier finishes with it, even if the pane switches meanwhile. Switching the classifier, or starting a session with another one, starts the new one from a clean count.
+## Subagents
 
-**Outage.** A turn without advice stays on the incumbent, which is the router's own last route, so an outage after a move down would keep the cheaper model for as long as it lasts. `adviceOutage` (`lib/policy.mjs`) counts, in the main loop (`loop.noAdvice`), the turns in a row that asked and got no advice: a pinned turn, a missing key or account ID and a dropped turn leave the count, and any advice resets it. After `NO_ADVICE_TURNS` (3) of them, or at once when the turn's error is `paused`, `onOwnModel` (`lib/route.mjs`) replaces either engine's decision with the session's model and reason `classifier-unavailable`, and the turn's steps pass through as Claude Code built them. The decision stands as the engine made it on a keyword turn, and when the session's model is held out or ineligible, the running model reads only its own history, or the context is too full for the session's model. The session's model becomes the incumbent the next advice moves from: `table` and `shadow` take its cell as a new session does, with the votes cleared; `auto` takes it as an external incumbent, which the next advised turn re-enters from. A shadow trace records the flag (`ownModel`) on the turn's operation, so a replay reaches the same decision. Reviews inside a turn do not count, and an outage turn has none.
+A subagent gets one model, in `agent.spawn`, before its cache exists. Its steps pass unchanged, because a switch between steps writes its context into a cold cache.
 
-The pinned host API does not expose a per-request abort option for `$.http.fetch`. The Mod stops waiting at its own deadline and blocks another advice request while that wire call remains pending. Claude Code's observed host timeout is about 30 seconds. Recorded reload and unload checks closed pending sockets after 24.7 and 28.5 seconds. Replacement closed one after 31.6 seconds. These runs do not show immediate per-call cancellation. A plugin network-policy refusal degrades routing and is never bypassed with a subprocess.
+```mermaid
+flowchart LR
+  E["agent.spawn"] --> P{"passReason"}
+  P -->|"fork, workflow, explicit,<br/>teammate, unlisted,<br/>pinned, unknown"| K["Claude Code's<br/>model"]
+  P -->|"none"| T{"Type route"}
+  T -->|"models key"| M["That model"]
+  T -->|"classify"| C["Classifier"]
+  C -->|"no advice"| K2["Claude Code's<br/>model"]
+  C -->|"answer"| L["light, standard<br/>or heavy"]
+  classDef core fill:#ecfdf5,stroke:#059669,color:#064e3b
+  classDef stay fill:#f1f5f9,stroke:#64748b,color:#0f172a
+  class M,L core
+  class K,K2 stay
+```
 
-In a 20-process loopback test, timeout fallback had 1,504 ms p95 and 1,505 ms worst case. A 20-call burst made one wire request. The other 19 calls skipped as busy. The live Team canary reached Jev and received advice. See the [native acceptance records](../experiments/mod-router/results/native-http-acceptance.json) and [interruption record](../experiments/mod-router/results/native-interrupt-acceptance.json).
+- **Order.** `subagents.types` decides first. An unlisted built-in passes, because its definition is not readable. Any other agent is classified unless its definition pins a model.
+- **Definition.** The hook reads the agent file once per type and session: the plugin's `agents/`, or the project's `.claude/agents` and then the profile's `agents`. If matches disagree, the reason is `unknown`.
+- **Answer.** `heavy` needs `P(high)` at `heavyMass`. An accepted `explore` activity or tier `micro` gives `light`. Everything else gives `standard`.
+- **Deadline.** The classifier's own, but at most 3 seconds, because the agent waits for it.
+- **Client.** Spawns have their own failure count and pause, and no in-flight limit. Parallel spawns all get an answer.
+- **Claude Code's model stays** if `availableModels` blocks the pick, settings cannot be read, or the pick is held out.
+- **Full IDs.** Router sends the configured model ID, not a family alias.
+- **Resume.** A resumed agent keeps its first model.
+
+Each routed or passed spawn gets a record. Its replies are priced on the model that ran and on an estimate of Claude Code's pick (`coreModelOf`). A second spawn of the same type within 10 minutes counts as a respawn. [Subagent routing](configuration.md#subagent-routing) owns the settings.
+
+## Failure handling
+
+Router fails open. If it cannot decide, the request goes out as Claude Code built it. A request that went out is not sent twice, except on [probation](#probation-and-re-runs).
+
+| Failure | Behavior |
+| --- | --- |
+| Old Claude Code, gateway settings, bad router file | Routing is unavailable. One toast a day per cause |
+| Settings cannot be read | The step passes unchanged, because an `availableModels` list may exist |
+| Transcript cannot be read at the first step | The step passes unchanged. The next step decides |
+| Transcript cannot be read later | The route stays |
+| A decision throws or loses its write | The step passes unchanged. The next step decides |
+| The hook throws before the request | The step passes unchanged |
+| The hook throws after the request | The error passes on |
+| `auto` finds no route, and `autoUse` forbids the session model | The step ends with a message. No request goes out |
+| Claude Code falls back to another model | The rest of the turn stays native. The next turn routes |
+| Spawn hook fails | The agent starts with Claude Code's model |
+| Count or decision write fails | That turn's rows can be lost. The turn continues |
+
+### Classifier failures
+
+| Limit | Value |
+| --- | --- |
+| Deadline, with the retry | The classifier's `timeoutMs` |
+| Retry | One, after 100 ms, for a network error or status 408, 429, 500, 502, 503, 504. `Retry-After` counts if it fits |
+| Pause | 60 seconds after 3 failures in a row. After it, one more failure pauses again |
+| In flight | One request for turns and one for reviews, per classifier |
+| Ollama activity request | Sent if 300 ms remain. One attempt. Its failure does not count |
+
+| Error | Counts to the pause | Counts to an outage |
+| --- | --- | --- |
+| `timeout`, `http`, `auth`, `malformed`, `unreachable` | Yes | Yes |
+| `policy` (network policy refused) | No | Yes |
+| `busy` | No | Yes |
+| `paused` | No | Yes, at once |
+| `missing-key`, `missing-account`, `cancelled` | No | No |
+
+After a deadline, the HTTP call itself still runs, because the host has no abort option. The slot stays `busy` until the call settles. Reviews and turns use separate clients, so a late review never blocks a turn. Changing the classifier starts its count from zero.
+
+**Outage.** One turn without advice keeps the running route. After three such turns in a row (`NO_ADVICE_TURNS`), the next one runs the session's model with reason `classifier-unavailable`. A paused classifier does this at once. Any advice ends the count. Pins and the errors in the last table row leave it unchanged. Reviews do not count.
+
+The engine's own decision stands in these cases:
+
+- The turn has a keyword.
+- The session model is held out, ineligible or excluded by `autoUse`.
+- A model with its own history is involved.
+- The context is too full for the session model.
+
+The next advised turn starts from the session model.
+
+### API failures and holds
+
+`StopFailure` reports an error word and sometimes a text. `classifyFailure` in `lib/failover.mjs` tries the plan readings first, then the text, then the word.
+
+| Kind | Evidence | Holds | Length |
+| --- | --- | --- | --- |
+| `window` | `rate_limit` on the Claude plan, with a window at 100% | Account | Until the window resets plus 1 minute, at most 7 days |
+| `calendar` | The text names a spend limit | Account | Until the configured reset day, else 1 day |
+| `balance` | `billing_error`, or the text names credits or a balance | Account | Until an answer or a release |
+| `availability` | `rate_limit`, `overloaded` | Model | 5 minutes |
+| `availability` | `server_error` | Model | 2 minutes |
+| `availability` | `model_not_found` | Model | 60 minutes |
+
+- An `availability` hold doubles with each failed retry, up to 60 minutes. A reply from the model ends the streak.
+- Other errors hold nothing, because another model does not help.
+- A text that names a plan window is never read as a spend limit.
+- A model hold lives in `loop.held`. An account hold lives in `$.store`, so every session sees it from its next turn.
+- A reply from a held account ends its hold.
+
+Every engine writes holds. `table` and `shadow` replace a held route with the first usable entry of its `fallbacks` chain, then with the nearest usable tier. The stand-in serves one turn and changes no votes. `auto` excludes held models from its candidates.
+
+### Probation and re-runs
+
+**Probe.** A `calendar` or `balance` hold can end early. After 1 hour, the next main request to the account is a probe. Each failed probe doubles the wait, up to a day.
+
+**Second request.** With `table` and `shadow`, a step is sent once more if its model was on probation and no reply came. Probation means that a probe was due or an `availability` hold ended with no reply since. The second request goes to a stand-in that fits. A step does not see why a request failed, so any other failure ends the turn.
+
+**Re-run.** If an API error ended a main turn and something is held, Router submits a new prompt that continues the task. It needs an unheld, compatible model. It stops after two in a row. `StopFailure` and `turn.complete` arrive in either order, so the second one starts the re-run.
+
+[When a model fails](user-guide.md#when-a-model-fails) describes what the user sees. [Accounts and fallback chains](configuration.md#accounts-and-fallback-chains) has the settings.
 
 ## Cache and cost
 
-Execution profile selection is fixed at session start by `CLAUDE_ROUTER_PROVIDER`: unset/`anthropic` reads `router.json`, another validated ID reads `<provider>-router.json` in the same profile directory. Missing or invalid selected files pass requests through, never fall back to the default file. The Mod reads but does not change that file. Provider presets replace execution routes, activities, models and subagent defaults, not classifier credentials. See [Providers](providers.md).
+Every dollar figure is a list-price estimate. Classifier calls are not included. Claude Code's `/cost` owns the total.
 
-The explicit-cache rules below describe Anthropic. Automatic prefix-cache providers instead use observed hit/miss input rates, no write premium and no guaranteed TTL. Their future price bounds allow a full miss; counterfactual cache comparisons are omitted unless the observed route is identical. Same-model effort downgrades skip input-only payback, which cannot value generated thinking-token changes, but retain the vote, dwell and cold-input guards. Their cache observations remain effort-specific until sharing is established. `disabled` cache mode uses the uncached input rate throughout.
+| Question | Rule in `lib/cost.mjs` |
+| --- | --- |
+| Which cache | The model ID without `[1m]`, plus the effort if efforts do not share a cache |
+| Do efforts share a cache | Yes for the models in `EFFORT_SHARED_CACHE`, unless the session uses Bedrock, Vertex, Foundry, a custom `ANTHROPIC_BASE_URL` or `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`. `cache.effortScope` overrides this |
+| How big is the prefix | Cache read plus cache write tokens of the last reply from that model |
+| Is it warm | For 270 seconds: the 5-minute lifetime minus a 30-second margin |
+| Which rates | `ratesAt`: list price, times `longContext` above its threshold, times `offPeak` outside peak hours |
+| What a switch costs | The candidate's highest input bound minus the current route's lowest |
+| When it pays back | Cache-read and output savings over `downgradeHorizonTurns` |
 
-Cache identity uses the response model ID with the `[1m]` context hint removed, plus the effective effort on models that keep one cache per effort. Opus 5.5, Sonnet 5.5, Haiku 5.5 and Fable 5.2 (and Fable 5.1, which Claude Code can still run as a session model) keep one cache across efforts with an API key or a Claude subscription (code.claude.com/docs/en/prompt-caching, "Changing effort level"), so an effort-only move costs no cache write there. Transcripts show the cache kept in 102 of 104 same-model effort changes, with limits; see [What we do not know yet](activity-routing.md#what-we-do-not-know-yet). The hook gives every effort its own cache when the session runs on Amazon Bedrock, Google Cloud, Microsoft Foundry, a custom `ANTHROPIC_BASE_URL`, or with `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS` (`effortSplitsCache`). A HIPAA configuration is not visible to a Mod; there the router prices effort moves as free. The Haiku 4.5 dated snapshot has an explicit mapping; Haiku 5.5 has no dated ID. An unrecognized substituted model gets no cache credit for the requested route.
+- A substituted model gets no cache credit for the requested route.
+- If a request is under 80% of the last one's size, all cache observations are dropped.
+- `cache.mode: automatic` has no write premium and no assumed lifetime. `disabled` prices all input uncached.
+- Usage does not split five-minute and one-hour writes. `sessionCacheTtl` in `lib/savings.mjs` follows Claude Code's own rule to price them.
 
-The cached prefix is observed `cache_read + cache_creation`. Output tokens count only toward the next context size. Freshness uses the configured five-minute lifetime with its safety margin. Claude's usage counters do not prove one-hour cache lifetime.
+After each reply, `compareModels` prices the same tokens on every configured model with one simulated cache per model. `costs.mjs` turns the result into the one figure that every readout shows. [Evaluation](evaluation.md#routing-vs-no-routing) explains the method, and [Cache behavior](configuration.md#cache-behavior) the settings.
 
-Every estimate prices tokens through `ratesAt` in `cost.mjs`, which applies a model's `longContext` multiplier when the prompt (input, cache read and cache write) is over its threshold, and its `offPeak` multiplier outside its peak hours: Haiku 5.5 bills every rate at 5x above 100,000 tokens, and DeepSeek Flash at half outside its peak. A time the router does not know prices at peak. The built-in rates live in `prices.mjs`, which `scripts/check-prices.mjs` checks against each vendor's page. Routing vs no routing prices cache writes at the lifetime Claude Code gives the main conversation, since the usage it reports to a Mod has no 5m/1h split: `FORCE_PROMPT_CACHING_5M`, then `CLAUDE_CODE_PROMPT_CACHE_TTL`, then the `promptCacheTtl` setting, then `ENABLE_PROMPT_CACHING_1H`, then one hour when replies report plan rate limits, else five minutes.
+## Claude Code engine facts
 
-The switching policy prices the candidate at a conservative cache-write bound and the incumbent at its best supported input bound. The pane shows the configured-price range and a conditional payback estimate. These are estimates, not measured savings. Claude's native `/cost` ledger owns total API cost. Classifier spend is not included.
+These facts limit the design. "Types" is the declaration file that Claude Code writes to `.claude-plugin/types/` when it loads a local plugin. The copy checked was written by 2.1.296. Result files are in `experiments/mod-router/results/`.
+
+| Fact | Consequence | Observed in |
+| --- | --- | --- |
+| The engine does not follow `$` across an import | All `$` code is in one file | Hook file header, `claude plugin validate` |
+| All `$.state` reads of one dispatch see one moment | `router.view` caches writes | Types |
+| `$.state` writes fail while `ui.render` draws | Renderers write nothing | Types |
+| A hook has 10 seconds of its own time. `$` calls are free, but `$.clock.sleep` is not | Spawn deadline of 3 seconds | Types, `agent-spawn-probe.json` |
+| `$.http.fetch` has no abort option | One request in flight | Types |
+| After a reload, pending calls closed in 24.7 to 31.6 seconds | The slot can stay busy that long | `persistent-unload`, `-reload` and `-replace-acceptance.json` (2.1.289) |
+| `$.store` is one JSON file of at most 4 MiB | Bounded records, folding | Types |
+| `/clear` fires `session.end` but no `session.start` | Routing starts on | Types, `persistent-clear-acceptance.json` |
+| `turn.start` also fires for subagents | The hook checks `agentId` | Hook comment (2.1.321) |
+| A failed step returns `stopReason: null` and no usage | It cannot name the cause | Types |
+| `StopFailure` names no model and no retry time | The hook keeps the last requested model | Types |
+| `StopFailure` and `turn.complete` come in either order | Both can start a re-run | Hook comment, `test/hook-failover.test.mjs` |
+| A spawn hook's model beats frontmatter and `CLAUDE_CODE_SUBAGENT_MODEL` | One decision is enough | `agent-spawn-probe.json` (2.1.296) |
+| Frontmatter is not in the spawn input | The hook reads the agent file | `agent-spawn-probe.json` |
+| A model change for a workflow agent applies from 2.1.321. On 2.1.296 it did not | `workflow-subagent` can be routed | Comment in `lib/subagents.mjs` |
+| Claude Code can keep a turn's first effort on later steps | The shown effort may not have run | [Known limits](routing.md#known-limits) |
 
 ## Deployment
 
-Install the plugin from the `alexei-led/claude-router` marketplace, or load a checkout with `--plugin-dir`. Load only one copy of the router in a session. The plugin ships the Mod, its pure `lib/` modules, type declarations, and the configuration migration script. It starts no process and opens no port.
+The plugin ships `hooks/`, `lib/`, `types/`, the docs and some scripts. It has no runtime dependencies, starts no process and opens no port. Load only one copy in a session.
 
-Use the [configuration guide](configuration.md) for optional settings and migration, and the [native guide](native-router.md) for panel and control behavior.
+- The minimum Claude Code version is `MIN_CLAUDE_CODE` in `lib/config.mjs`. An older version makes routing unavailable.
+- `CLAUDE_ROUTER_PROVIDER` selects the profile at session start. If the file for a named provider is missing, routing is unavailable. It never falls back to another file.
+- A change to a profile or project file needs a plugin reload or a new session.
+- Node.js is needed only for development and the scripts.
+
+[Update or stop](user-guide.md#update-or-stop) has the user steps. [Contributing](../CONTRIBUTING.md#set-up-and-commands) has the development setup.

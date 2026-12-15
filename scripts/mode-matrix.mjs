@@ -1,5 +1,5 @@
 // The routing decision for every classifier tier × activity × routing mode, as the router makes it on a fresh history,
-// and its Markdown table in docs/routing-modes.md. test/mode-matrix.test.mjs checks the decisions and that the docs
+// and its Markdown table in docs/routing.md. test/mode-matrix.test.mjs checks the decisions and that the docs
 // match them. Run after a change of routes or modes: npm run docs:modes.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -7,7 +7,7 @@ import { ACTIVITY_VALUES, loadConfig, ROUTING_MODES, TIERS } from '../lib/config
 import { applyMode } from '../lib/modes.mjs';
 import { chooseRoute, emptyLoop, nativeFacts } from '../lib/route.mjs';
 
-export const DOC = fileURLToPath(new URL('../docs/routing-modes.md', import.meta.url));
+export const DOC = fileURLToPath(new URL('../docs/routing.md', import.meta.url));
 export const CLASSIFIED = [...TIERS, 'uncertain'];
 export const ACTIVITY_ANSWERS = ACTIVITY_VALUES;
 // The built-in routes, and a user-like profile: high on Opus at high effort.
@@ -95,14 +95,11 @@ const pair = (d) => `${NAMES[d.route.model] ?? d.route.model} · ${d.route.effor
 // One table per profile; activities whose three routes are the same share a row.
 export function markdown() {
   const out = [];
-  for (const { label, file } of Object.values(PROFILES)) {
+  Object.values(PROFILES).forEach(({ label, file }, index) => {
     const rows = matrix(file);
-    out.push(
-      `**${label}**`,
-      '',
-      '| Classifier | Activities | cost | balanced | quality |',
-      '| --- | --- | --- | --- | --- |',
-    );
+    // The built-in routes stay open; a user-like profile folds away.
+    out.push(index === 0 ? `**${label}**` : `<details>\n<summary>${label}</summary>`, '');
+    out.push('| Classifier | Activities | cost | balanced | quality |', '| --- | --- | --- | --- | --- |');
     for (const tier of CLASSIFIED) {
       const groups = new Map();
       for (const activity of ACTIVITY_ANSWERS) {
@@ -114,7 +111,8 @@ export function markdown() {
         out.push(`| ${tier} | ${activities.join(', ')} | ${cells.join(' | ')} |`);
     }
     out.push('');
-  }
+    if (index > 0) out.push('</details>', '');
+  });
   return out.join('\n').trimEnd();
 }
 

@@ -248,7 +248,7 @@ test('auto opt-in sends the catalog target model and effort, not the high route 
 });
 
 // A catalog that declares no capability anywhere cannot rank candidates: every selection lands in the
-// unknown-only pool, cheapest first (2026-11-22-auto-holds-design.md). The session says so once, not silently.
+// unknown-only pool, cheapest first. The session says so once, not silently.
 test('a catalog with no declared capability warns once that auto falls back to the cheapest', async () => {
   const h = setup({
     models: {

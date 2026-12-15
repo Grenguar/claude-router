@@ -872,7 +872,7 @@ test('missing catalog incumbent is invalid and cannot defeat an eligible fallbac
   assert.equal(result.state.routeCause, 'forced');
 });
 
-test('each §3.3 move case uses only its defined evidence, with no second demand vote', () => {
+test('each move case uses only its defined evidence, with no second demand vote', () => {
   for (const [name, input, expected] of [
     ['forced without advice', { f: facts({ ineligible: ['a'], downAllowed: false }), a: null }, ['forced', true]],
     [
@@ -1435,7 +1435,7 @@ test('demand downgrades and cheaper lateral moves need dwell even off the same t
   }
 });
 
-// A held model is a candidate-local hard constraint (docs/plans/2026-11-22-auto-holds-design.md): never a
+// A held model is a candidate-local hard constraint: never a
 // target, in any mode, and a held incumbent forces the move like any other invalid incumbent.
 test('a held model is ineligible with reason held-out, the incumbent included', () => {
   const { candidates } = targetFor(config(), 2, 'balanced', { held: ['b'] });

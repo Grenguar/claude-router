@@ -111,7 +111,6 @@ function annotatedBand() {
 }
 
 const bandStates = {
-  routed: [base, {}],
   off: [states[5][1], {}],
   setup: [states[4][1], {}],
   agents: [{ ...base, subagentsRunning: 2 }, { agents: runningAgents }],

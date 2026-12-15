@@ -1,215 +1,236 @@
-# Pure automatic routing engine
+# Auto engine
 
-`lib/auto-engine.mjs` implements the [automatic routing design](plans/2026-11-16-auto-routing-design.md).
-It has no I/O. Opt-in `routingEngine: "auto"` uses the stateful adapter `lib/auto-route.mjs` in the main-turn hook; the default table engine is unchanged. Shadow remains a one-step proposal and offline replay has its own state. Evaluation and default cutover remain pending.
+This page is for contributors who change the `auto` engine. It covers how the engine ranks routes, when it moves and what it stores.
 
-## Inspecting a decision
-
-The Now tab separates the selected route from the Auto target and move outcome. **Candidates** (`D`) expands the latest actual assessment, including the target and incumbent and any available capability, billing, reasons and omissions. In Shadow the Table route serves; Auto is hypothetical. This bounded view is not decision history or replay. See the [user guide](user-guide.md#the-pane-in-the-terminal).
+- `lib/auto-engine.mjs` is the pure engine: demand, then target, then move. It has no I/O and no module state.
+- `lib/auto-route.mjs` is the stateful adapter for main turns. The `table` engine never enters it.
+- [Routing](routing.md#engines) explains the three engines to users. [Configuration](configuration.md#routing-engine) owns the presets and tuning.
 
 ## Inputs
 
-All functions take one object. Pass the original validated config, including its catalog, cache settings and
-base `policy`. Do not pass `applyMode(config, mode)`: per-mode policy patches belong to the table engine only.
-The [Auto presets](configuration.md#auto-presets) set a capability requirement and rank qualified routes by payment source and capability.
+The engine reads the configured catalog, never the table that a routing mode rewrites. `cost` and `quality` act as presets on the target. Their `policy` patches belong to the `table` engine.
 
-A route is `{ model: alias, effort: string | number | null }`. Generated candidates use only supported strings,
-or `null` for a model with `efforts: []`. A real native incumbent with an unresolved null or finite numeric effort
-is valid but has unknown capability. An unsupported explicit string is not silently clamped.
-Capability comes only from `models[alias].capability[effort]`, or `capability.default` on a no-effort model.
-If neither a declaration, a preset seed nor evidence rates a pair, its capability is unknown, not zero.
-Anthropic preset seeds are user-derived policy judgments, not measured quality. See
-[capability precedence](providers.md#where-a-models-capability-comes-from) and [Codex evidence](evidence.md#codex-model-coverage).
+A route is `{ model: alias, effort }`. The effort is a supported level, a number that Claude Code set, or `null`.
 
-The facts object uses the existing controller shapes:
+| Input | Content | If it is missing |
+| --- | --- | --- |
+| `advice` | The classifier's tier, probabilities, continuation, activity and phase | Demand stays |
+| `models.<alias>.capability` | A level from 0 to 3 in half steps, per effort, and optionally per activity | The pair is unrated, not zero |
+| `activity` | The capability column: the accepted activity of this task | The `default` column |
+| `facts.contextTokens` | The larger of the last usage and the local estimate | Smaller windows are excluded |
+| `facts.models` | The observed cached prefix per cache key | The cache state is `unknown` |
+| `facts.failure` | A repeated tool error: signature and message index | No escalation |
+| `facts.dwellAllowed` | `minDwellRequests` requests passed since the last switch | A cheaper move waits |
+| `facts.downAllowed` | Dwell plus a [checkpoint](routing.md#changes-during-a-task) since the last switch | A cheaper move on the same task waits |
+| `facts.planPressure` | A current Claude plan window is at 85% or more | No pressure |
+| `held` | Model IDs that an API failure holds out | Nothing is held |
+| `availableModels`, `nativeModel` | Claude Code's model list and the session model | Every model is allowed |
 
-- `contextTokens`, `historyMeasured`, `hasImages`;
-- `models`: cache key → `{ prefixTokens, lastAt, ... }`;
-- `effort`: native session effort, and `lastRequest: { model, effort, tokens, outputTokens, ... }`;
-- `ineligible`: model IDs excluded for this history;
-- `planPressure`: true only for a current, attributable Claude quota window near its limit. The hook
-  derives it from the same usage summary as context. An absent flag is false.
-- `dwellAllowed`: a separate boolean for physical downgrades, required even on a new task. Set it to
-  `requests - switchedAt.requests >= config.policy.minDwellRequests`, using the actual route's last switch and
-  request counter. At session start, before any request/switch exists, set it to true. Missing means false.
-- `downAllowed`: the combined dwell/checkpoint fact, required in addition to `dwellAllowed` only on the
-  same task; `midTurn`, `progress` and advice continuation identify that task. Its checkpoint must be found from
-  a normalized-history cursor captured at the route-change boundary. A raw engine message count cannot provide that
-  cursor. Missing, stale or mismatched cursor evidence withholds a same-task downgrade; off the same task the
-  ordinary new-task vote rules apply. Upgrades, forced refits, escalation and explicit stronger mode/catalog moves
-  bypass dwell.
-- `failure: { signature, index }` or null. The same signature at a new index is a new occurrence.
-  Re-reading the same occurrence does not escalate again. History reset must reset engine state.
+[Evidence](evidence.md#where-a-capability-comes-from) explains where a capability comes from.
 
-Advice uses the existing `{ choice, probabilities, continuation, ... }` classifier shape, or null.
-`now` is the caller's timestamp in milliseconds. `availableModels` and `nativeModel` use the existing
-`isModelAllowed` semantics. Pass the active provider's cache configuration, including effort-cache separation.
-If the host has resolved a configured model ID to a response ID, project those IDs into the supplied catalog
-before assessing cache state, as the table controller's economic config does.
+### Cost estimates
+
+Each candidate gets a range for the next turn: `{ minUsd, maxUsd }`.
+
+- Input: the cache bounds from `inputBounds` in `lib/cost.mjs`.
+- Output: the last reply's length at the candidate's output price.
+- If the evidence overlay gives `outputScale` for both the candidate and the last reply, the output part is multiplied by their ratio. It is a rough proxy for thinking volume.
+- The move gates use the unscaled prices. A target can look cheaper than its move gate says.
+
+These are list-price estimates, not expected costs.
 
 ## Demand, target and move
 
-| Export                  | Input                                                                                                                  | Output                                                                            |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `initialAutoState`      | `{ demand = 2, routedDemand = demand, cause = 'classifier' }`                                                          | Initial state                                                                     |
-| `initialIncumbentState` | `{ config, incumbent, facts }`                                                                                         | Baseline demand with actual known incumbent capability as routed demand           |
-| `advanceDemand`         | `{ config, state, advice = null, facts, pin = null, boundedExecute = false }`                                          | `{ raw, level, reason, headroom, escalated, state }`                              |
-| `assessCandidates`      | `{ config, facts, now, incumbent, contextKnown = Number.isFinite(facts.contextTokens), availableModels, nativeModel }` | Candidate facts array                                                             |
-| `selectTarget`          | `{ candidates, demand, mode = 'balanced', tuning, planPressure, pinned, keyword, recovery, headroom, escalation }`     | `{ outcome, route, capability, requirement, estimate, reason, headroom, capped }` |
-| `decideMove`            | `{ config, state, demandResult, target, candidates, advice = null, facts, now, changeCause = null, startup = false }`  | `{ move, route, reason, evidence, estimate, state }`                              |
-| `proposeAutoRoute`      | Combined inputs above, using `incumbent` and optional `state`                                                          | `{ demand, candidates, target, move, state }`                                     |
+```mermaid
+flowchart TD
+  A["Advice or<br/>repeated failure"] --> D["Demand<br/>level 0 to 3"]
+  D --> Q["Requirement<br/>demand plus mode margin"]
+  C["Every model<br/>and effort"] --> H{{"Hard<br/>constraints"}}
+  H -->|"fails one"| X["Excluded,<br/>with reasons"]
+  H -->|"passes"| T["Target<br/>cheapest qualified route"]
+  Q --> T
+  T --> S{{"Same request<br/>as now?"}}
+  S -->|"yes"| K["same-route<br/>accept the demand"]
+  S -->|"no"| G{{"Move gates"}}
+  G -->|"blocked"| W["Keep the route<br/>demand stays pending"]
+  G -->|"pass"| M["Move<br/>to the target"]
+  classDef core fill:#ecfdf5,stroke:#059669,color:#064e3b
+  classDef stay fill:#f1f5f9,stroke:#64748b,color:#0f172a
+  class D,Q,T,M core
+  class X,K,W stay
+```
 
-The facade initializes missing state with `initialIncumbentState`. Raw demand starts at `config.baselineTier`;
-routed demand starts at the actual incumbent's declared capability for its supported/resolved native effort.
-Unknown capability, an unlisted model, or unresolved/unsupported effort conservatively keeps baseline routed
-demand; it is never inferred from a route table, mode offset or a guessed effort. Runtime and replay use the
-same initializer. `initialAutoState` remains available for callers supplying explicit state.
-State includes integer `demand`, `turn`, `votes`, `holdUntilTurn`, `escalatedSignature`, `escalatedIndex`,
-`headroom`, `demandCause`, `routedDemand` and `routeCause`.
-`raw` is integer demand; `level` is effective demand after the noncumulative half-step bounded-execute discount.
-The caller supplies `boundedExecute: true` only for an already accepted bounded execute/ops phase, never
-for a goal label alone or verify/report phases. An escalation hold protects the raised demand.
+A target is not a move. `proposeAutoRoute` runs the three steps. The live adapter and the offline replay call the same functions.
 
-Each candidate with a model has `route`, `billing`, `requestKey` (canonical physical identity), `capability` (number or null), `eligible`, `reasons`, `incumbent`, `selectable`,
-`cache`, `coldWriteUsd` and `estimate`. The incumbent is assessed even if it left the catalog.
-A native unresolved effort is included in normal target comparison so it wins equal estimates, but cannot be
-nominated as a new non-incumbent route. Declared-below-demand candidates still precede an unknown incumbent.
-On a no-effort model, numeric native effort and the generated null-effort candidate have the same request key.
+### Demand adjustments
 
-Main-route history compatibility is another eligibility constraint. A model marked `requiresOwnHistory` cannot receive a conversation run by another physical model, and the session cannot switch away from it. If there is no compatible eligible route, normal no-route handling applies; no paid substitute or held-model retry is invented.
+`advanceDemand` changes the stored demand at a turn start and at each applied review. The first rule that matches wins.
 
-All availability, context, image, effort and cold-write cash constraints run before fallback.
-An invalid incumbent and no eligible candidate produce explicit `no-route`, never an invented native route.
-Target outcomes are `meets-demand`, `declared-below-demand`, `cash-capped`, `unknown-only`, `incumbent` and
-`no-route`.
-`cash-capped` is a label on a `declared-below-demand` selection: some catalog or incumbent route declares enough
-capability and fails the cash cap alone. `target.capped` names the cheapest such route by upper estimate; it is null
-on every other outcome. The selected route, capability, estimate and moves are the same under both labels. A route
-with any second reason, such as `context-full` or `held-out`, does not count.
+| Reason | Condition | Demand becomes |
+| --- | --- | --- |
+| `pinned` | A tier pin or a prompt keyword | The pinned tier, for this turn only |
+| `escalation` | A repeated failure that is new | One level up. Votes clear and a hold starts |
+| `hold` | `escalationHoldTurns` still runs | Unchanged |
+| `no-advice`, `uncertain` | No usable tier answer | Unchanged |
+| `jump` | The answer is two or more levels up, with `jumpConfidence` | The answer |
+| `upgrade` | `upgradeVotes` in a row, with `upgradeBase` mass above | The answer |
+| `downgrade` | `downgradeVotes` in a row, with `downgradeMass` at or below | The lowest level that passes |
+| `upgrade-pending`, `downgrade-pending` | The answer differs but does not pass | Unchanged |
+| `same-demand` | The answer agrees | Unchanged |
 
-Estimates are absolute next-turn `{ minUsd, maxUsd }` ranges: `cost.inputBounds` plus the last reply's output
-length at `cost.ratesAt` prices. When `models.<alias>.outputScale.<effort>` is known for both the candidate and the
-model and effort that produced the last reply (`lastRequest`, which after a one-turn pin is not the incumbent), the
-output part is also multiplied by candidate scale / reply scale. The
-[evidence overlay](providers.md#capability-evidence) is the only source of these scales. Without both of them,
-including an unknown or numeric reply effort or a substituted model, the output part is unscaled and the estimate does
-not depend on effort. The scale treats a benchmark's cost per task as output spend, so it is a rough proxy for output and
-thinking volume, not a token forecast. Input and cache estimates and the switch taxes do not use it. A catalog with
-scales for only some routes compares scaled with unscaled estimates.
-The cheaper-move and downgrade economics of `decideMove` (`switchEconomics` and `downgradeTaxUsd` in `lib/cost.mjs`)
-also stay unscaled: they price the difference in output rates over the last reply's length, the same for every effort.
-Target selection can therefore rank a route cheaper by its scaled estimate while the move gate prices the switch
-differently. With an automatic cache, the switch tax has no output part.
-Once the preset chooses a group, selection uses the conservative `maxUsd` bound, then the incumbent, lower
-sufficient declared capability and config order. Except for the separate Balanced below-demand plan alternative
-described below, a normal payment preference only narrows a pool that meets demand. It does not change unknown-only
-fallback or the search for a stronger route during escalation. Automatic prefix caches have no assumed TTL or
-warm-cache exemption.
-Switch gates use the existing route-to-route `switchingTaxUsd` and `downgradeTaxUsd` math.
-These are conditional estimates, not expected costs or measured savings.
+Two cases need only one vote:
 
-In Balanced mode, if even the strongest candidates fall short, Auto can replace a credit target other than the incumbent with an eligible plan target. Both need known ratings for every activity. The plan must match or exceed every credit rating and cost no more at the upper estimate. This is a target substitution only: outcome stays below demand (or `cash-capped`), target reason is `plan-equivalent`, and `decideMove` still applies ordinary movement gates. It does not change the band/move reason and is not a billing guarantee.
+- The history has no measured reply yet.
+- The answer is a clear step down, and the work changes hands. Either the prompt starts a new goal (continuation at most `1 - continuationMass`), or the phase is `report` after a checkpoint. It needs an accepted activity, `downgradeMass` on the answer itself and no repeated failure. Reviews and progress turns do not qualify.
 
-## State ownership
+An accepted `execute` phase lowers the effective demand by half a level. The discount does not accumulate. It does not apply during a hold, after an escalation or with pending headroom.
 
-Shadow's demand state needs only `advanceDemand → assessCandidates → selectTarget`. Retain the returned demand state
-and always assess the real incumbent/cache; do not retain a hypothetical target as route history.
-Pass `escalation: demand.escalated` and `headroom: demand.headroom` to `selectTarget`. After either escalation or
-pending-headroom selection, copy `target.headroom` back to the returned demand state's `headroom` field.
-It is true only on exhausted escalation, permitting retry if a stronger candidate becomes eligible.
-Target reasons are null, `prefer-plan`, `plan-pressure`, `credit-gap`, `quality-headroom`, `plan-equivalent` (the Balanced below-demand plan alternative), `escalation`, `escalation-unknown` (unknown capability) or `escalation-exhausted`. `plan-equivalent` is a target reason only; the move reason and band remain those produced by normal move gates.
-A declared stronger eligible request precedes unknown alternatives; neither search can return the same physical
-request via another alias. The facade performs this headroom feedback automatically.
+**Headroom.** A new failure at demand 3 sets `headroom`. The target search then looks for a stronger route than the current one. If none exists, the flag stays so that a later turn can try again.
 
-Stateful replay/auto compares effective demand with `state.routedDemand`, not the previous turn's demand.
-A physical move updates routed demand and route cause. A `same-route` selection instead accepts the current
-effective demand (including zero) as routed demand without a switch: `move: false`, route cause, hold, votes
-and failure markers remain unchanged. Canonically identical physical requests under different aliases count
-as same-route. Pins, no-route, exhausted escalation and blocked moves do not adopt demand.
-The facade returns accepted state in `result.state` and `result.move.state`; its demand-only state remains in
-`result.demand.state`. A held proposal leaves routed demand and cause unchanged, so it remains pending.
-Runtime and offline replay use the same `decideMove` transition.
-`changeCause` is null, `mode` or `catalog`; it cannot relabel a demand change as an explicit configuration move.
-The separate `startup` input defaults to false and must come from genuine per-history routing evidence,
-never `state.turn === 0` or the physical request count. A first tier pin consumes eligibility even though its
-demand state remains unchanged. Manual/off native requests do not consume it; their cache and dwell observations
-still count normally. The loop persists `hasRoutedDecision` with the same state write as the routed decision,
-including table decisions and pins. Reload, off/on, engine changes and compaction preserve it; a new session or
-`/clear` new history starts false. Legacy unmarked histories with request, decision or auto-state evidence
-conservatively count as consumed. This adds no configuration flag or state version.
-Startup qualification uses the selector's existing `target.requirement`: effective demand after any accepted
-bounded-execute discount plus the mode margin. It does not cancel that discount or invent an undiscounted floor.
-A rated target must meet the requirement. The incumbent can be below it, or a preset can justify a different
-payment source or extra capability. A listed but unrated credit effort can yield to a rated plan target with
-a classifier tier; this does not assign that effort a rating. A numeric or unresolved native effort does not
-receive this exception. After unchanged demand voting, qualifying startup movement takes
-priority over classifier upgrade/downgrade movement and uses mass 1 through the same base-policy explicit-up
-switch-tax gate. All candidate hard constraints and the cash cap still apply; this is not a forced move.
-A blocked first decision consumes the chance, so there is no second-turn startup retry. For example, native
-capability 0, baseline 1 and first low probability 0.57 can move with startup mass 1; the same probability on an
-ordinary later demand upgrade still needs the unchanged classifier mass gate. Fresh micro advice that reduces
-effective demand to 0 does not by itself authorize startup when capability 0 already meets the requirement.
-Startup move reason and route cause are `startup`, not `mode`. Replay compares accepted automatic mode/catalog
-evidence rather than treating table-only pin config snapshots as catalog edits; genuine edits survive pins.
-The live adapter and replay fingerprint the tuning and allowed aliases, including native `default` resolution.
-At unchanged demand a discretionary preset move waits for recovery, dwell and (on the same task) a fresh
-checkpoint. The checkpoint is valid only when replay can identify it in its own normalized-message cursor; older
-traces without the cursor do not prove that a checkpoint happened. A payment change need not lower the list price.
-An explicit stronger mode or catalog move still takes priority.
-An allowlist expansion is catalog evidence; reordering it, cache warmth and routine response-ID resolution are not.
+### Hard constraints
 
-A strongly supported lower tier needs only one downgrade vote at a new goal with low continuation probability, or at a report phase after a verified checkpoint. Both require an accepted activity on a new, non-progress turn. Dwell, switch economics and failure holds still apply; a tool step or a weak classification is not a reset.
+`assessCandidates` checks every model and effort, and the current route even if it left the catalog. One reason excludes the route. The **Candidates** list on the Now tab shows these names.
 
-Profile `autoUse` rules constrain physical candidates, including the incumbent and tier pins, using the actual routing mode rather than the pin’s threshold mode. Shadow records `mode-excluded` for a blocked candidate; replay stops instead of pricing follow-on requests if auto would have declined the intercepted native request.
+| Reason | The route is excluded because |
+| --- | --- |
+| `model-missing` | Its alias is not in the catalog |
+| `effort-unsupported` | The model does not list the effort |
+| `history-incompatible` | It crosses a `requiresOwnHistory` boundary |
+| `unavailable` | `availableModels` blocks it, or a request exceeded its window in this history |
+| `mode-excluded` | `autoUse` forbids the model in this mode |
+| `held-out` | An API failure holds the model or its account |
+| `context-full` | The context fills more than 80% of its window |
+| `context-unknown` | The context is not measured, and its window is smaller than the current one |
+| `images` | The conversation has images, and the model cannot read them |
+| `cash-cap` | It bills credits, its cache is cold, and the write exceeds `cashCapUsd` |
 
-Tier pins accept a tier string or integer 0..3. They are one-turn overrides: no mode margin and no move gates,
-but normal candidate constraints, outcome precedence and incumbent ties. The facade returns the pinned route
-with `move: false`, reason `pinned` and unchanged state. The caller resumes the pre-pin incumbent and state on
-the next unpinned turn. With the lower-level API, pass `pinned: true` to `selectTarget` for a tier pin. Keywords retain the mode preferences.
-Exact model/effort pins remain the controller's separate responsibility.
+A Now tab row reads `model@effort · capability · billing · labels`. The labels are `target`, `incumbent` and the reasons above, or `eligible`. An unrated route shows `unrated`. The list holds at most eight routes and counts the rest.
 
-An observed native fallback records `incumbentOrigin: 'external-fallback'` and rebases the physical incumbent without
-resetting demand, votes, hold or routed demand. Substituted effort remains unknown. The current turn stays native;
-on the next turn, `decideMove` takes `incumbentOrigin` and permits `reentry` to a different eligible target without
-mass, dwell or payback gates. Hard constraints and the cash cap still apply. Re-entry sets routed demand and cause
-`reentry`, retaining the escalation hold; an equal physical target accepts current effective demand and clears
-origin without changing route cause or counting a switch. Pinned fallbacks retain normal state and
-apply the physical fallback provenance after restoring the pin. Replay counts external requests separately.
+### Target
 
-### Shadow rows
+`selectTarget` picks from the routes that pass. The requirement is the effective demand plus the mode margin, kept between 0 and 3. The margin is `-costDiscount` in `cost`, 0 in `balanced` and +0.5 in `quality`. A tier pin has no margin.
 
-The table's recorded route has passed its move gates, while a shadow target has passed none. For comparison, each
-shadow row also records one counterfactual `decideMove` (`counterfactualMove`): what live auto would serve this turn if
-its incumbent were the table's running route. It takes the shadow demand result and target, the assessed candidates,
-and the facts and holds the live adapter builds (`liveEvidence`, with `dwellAllowed` from the table's switches). Its
-routed demand is the incumbent's declared capability at its effective effort, else the demand state's own
-`routedDemand`, which only a fresh state holds. The returned state is dropped.
+| Outcome | Selected route |
+| --- | --- |
+| `meets-demand` | Cheapest route at or above the requirement |
+| `declared-below-demand` | Cheapest route at the highest capability available |
+| `cash-capped` | The same route as `declared-below-demand`. A sufficient route failed only `cash-cap` |
+| `unknown-only` | Cheapest unrated route, because no rated route passes |
+| `incumbent` | The current route, because nothing else passes |
+| `no-route` | None |
 
-| Row field (`alt`) | Meaning                                                                                                                                                                                                         |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `serve`           | The route live auto would serve, `alias@effort`: the target on a move, else the incumbent; absent when it would serve none or `move` is `unavailable`                                                           |
-| `move`            | The `decideMove` reason; `pinned` for a tier pin, which serves its target; `unavailable` on a keyword turn (shadow demand does not model keywords) or when no routed demand is known                            |
-| `incumbentCap`    | The incumbent's declared capability; absent when unknown                                                                                                                                                        |
-| `blocked`         | Up to 3 candidates declared capable of the requirement but excluded, cheapest estimate first: `{ route, reasons }` with the candidate reasons, such as `cash-cap` or `context-full`; absent when there are none |
-| `profile`         | The provider name (at most 24 characters) and a hash of the configured model aliases and IDs, with no path; profiles of one provider with the same models share it                                              |
+"Cheapest" compares `maxUsd`. On a tie the current route wins, then the lower capability, then config order.
 
-Limits: each row starts from the table's route, so it is one step and not an auto session. Routed demand is the
-incumbent's capability, where a live session keeps the demand it accepted at its last move. Shadow tracks no mode or
-catalog change (a stronger candidate at unchanged demand reads `no-evidence`), no re-entry after a native fallback and
-no activity retained from earlier turns.
+A target reason says what narrowed the choice:
 
-## Reloads
+| Target reason | Meaning |
+| --- | --- |
+| `prefer-plan` | Plan and credit routes qualify, and the plan wins |
+| `plan-pressure` | `balanced`: credit routes win while the Claude plan is near its limit |
+| `credit-gap` | `balanced`, demand 2 or more: credits buy `balancedCreditGap` more capability |
+| `quality-headroom` | `quality`, demand 2 or more: routes with `qualityHeadroom` to spare win |
+| `plan-equivalent` | `balanced`, below demand: a plan route replaces a credit route that is no stronger on any activity and no cheaper |
+| `escalation` | Only routes stronger than the current one compete |
+| `escalation-unknown` | No stronger rated route exists, so an unrated one is tried |
+| `escalation-exhausted` | No other route is left |
 
-Before routing after a Mod reload without `session.start`, the hook lazily loads and validates the selected
-provider profile and project mode. Constructor defaults never choose a main-turn route. A failed load marks
-routing unavailable and passes the native request unchanged, without resetting persisted auto state to table.
-A real repeated `session.start` invalidates old turn-config and classifier/review jobs before using the reloaded
-profile. Compatible persisted automatic state survives; an actual engine change resets incompatible engine state.
-Lazy profile loading is not a fresh-session signal: shadow recording remains explicitly incomplete mid-session.
+### Move reasons
+
+`decideMove` compares the target with the current route. The table is in evaluation order.
+
+| Step | Case | Moves with | Stays with |
+| --- | --- | --- | --- |
+| 1 | No eligible target | | `no-route` |
+| 2 | Claude Code's fallback ran last turn | `reentry` | `same-route` |
+| 3 | The current route fails a constraint | `forced` | |
+| 4 | Escalation found no other route | | `escalation-exhausted` |
+| 5 | The target is the same request | | `same-route` |
+| 6 | Escalation or headroom | `escalation`, `escalation-unknown` | |
+| 7 | First routed decision of the history | `startup` | `upgrade-pending` |
+| 8 | Demand is above the routed demand | `upgrade` | `upgrade-pending` |
+| 9 | Demand is below the routed demand | `downgrade` | `downgrade-pending`, `dwell-held`, `downgrade-held` |
+| 10 | The mode or catalog changed, and the target is stronger | `explicit-up` | `upgrade-pending` |
+| 11 | A payment or headroom preference | `prefer-plan`, `plan-pressure`, `credit-gap`, `quality-headroom` | `hold`, `dwell-held`, `downgrade-held`, `upgrade-pending` |
+| 12 | The target is stronger at the same demand | | `no-evidence` |
+| 13 | The target is cheaper at the same demand | `cheaper` | `hold`, `dwell-held`, `downgrade-held`, `economics-pending` |
+| 14 | Anything else | | `no-evidence` |
+
+- Steps 7, 8 and 10, and the two capability preferences in step 11, need a probability above a bar. The bar rises with the cache cost of the switch ([Cache and cost](architecture.md#cache-and-cost)). Steps 7, 10 and 11 use probability 1.
+- Step 7 needs a rated target that meets the requirement. The current route must be rated below it, or a preference must apply. A blocked start is not tried again.
+- Steps 2, 3 and 6 skip the switching gates. The hard constraints still apply.
+- In steps 10 and 12, a pair with only one rated route also counts as stronger.
+- `dwell-held` applies to any cheaper move. `downgrade-held` applies only on the same task.
+
+The decision's `reason` is the move reason, with three exceptions. A keyword turn names the keyword. `no-route-native` means that no route passed, so the request goes out as Claude Code built it. `history-incompatible` means that the history boundary alone blocked a pin or keyword.
+
+If `autoUse` also excludes that native request, the step returns `No eligible model: this routing mode excludes the requested model.` and sends nothing.
+
+### Pins, keywords and later steps
+
+- **Pin.** The turn runs the pinned tier's target. The route and the demand state from before the pin return on the next turn.
+- **Keyword.** The turn runs as a pin to the tier that the keyword picks, but it keeps the mode margin and the activity. An effort keyword moves only the effort sent, and only to an eligible route.
+- **Later steps.** Each step checks the candidates again with the same demand and adds no vote. Observed edits or commands set the activity. A file edit ends the `execute` discount.
+- **Reviews.** An applied review counts as new advice and votes.
+
+## State
+
+The adapter keeps its state in the main loop as `loop.auto`. A decision and its state go to `$.state` in one versioned write.
+
+| Field | Content |
+| --- | --- |
+| `state.demand`, `state.demandCause` | The voted demand and what set it |
+| `state.routedDemand`, `state.routeCause` | The demand that the current route was accepted for, and the cause of its last move |
+| `state.turn`, `state.votes`, `state.holdUntilTurn` | The vote clock and the escalation hold |
+| `state.escalatedSignature`, `state.escalatedIndex` | The last failure that escalated. One occurrence escalates once |
+| `state.headroom` | An escalation that still looks for a stronger route |
+| `incumbent`, `incumbentId` | The current route and its physical model ID |
+| `incumbentOrigin` | `external-fallback` after Claude Code's fallback |
+| `activity`, `advice`, `boundedExecute` | The capability column, the last advice and the `execute` discount |
+| `demandResult` | The last demand result, which later steps reuse |
+| `mode`, `catalog`, `changeCause` | Fingerprints that show a mode or catalog change |
+| `savedPin`, `fallback` | What to restore after a one-turn pin |
+| `version`, `generation` | The schema version and the history that the state belongs to |
+
+A move compares the demand with `routedDemand`, not with the last turn's demand. A blocked move changes neither, so it stays pending. `same-route` accepts the new demand without a switch.
+
+| Event | Effect |
+| --- | --- |
+| First decision of a history | Demand starts at `baselineTier`. Routed demand starts at the current route's capability, or at the baseline if it is unrated |
+| Compaction, rewind or `/clear` | The state starts over. A compaction or rewind keeps a running pin's saved route |
+| Engine change or `/router off` | The state is dropped. The cache observations stay |
+| Claude Code's fallback | The model that answered becomes the current route. Demand, votes and holds stay |
+| Hot reload | The state survives |
+
+The catalog fingerprint covers `models`, `policy`, `cache`, `activityRouting`, `autoTuning` and the allowed aliases. A hold, cache warmth and a response's dated model ID do not count as a catalog change.
+
+## Shadow rows
+
+In `shadow` the table serves the turn. The hook also asks the engine for one proposal against the route that really runs. The proposal keeps its own demand state in `loop.shadow`. It keeps no route history.
+
+A `start` or `review` decision row then carries `alt`. An `auto` row carries the same first group in the field `auto`, plus `move`: `demand`, `reason`, `headroom`, `targetReason`, `requirement`, `outcome`, `route`, `capability`, `minUsd` and `maxUsd`. The next fields exist only in shadow rows. They come from one `decideMove` call with the table's route as the current route:
+
+| Field | Meaning |
+| --- | --- |
+| `serve` | The route that live `auto` would send, as `alias@effort` |
+| `move` | The move reason, `pinned`, or `unavailable` |
+| `incumbentCap` | The capability of the table's route, if rated |
+| `blocked` | Up to three excluded routes that meet the requirement, cheapest first, with reasons |
+| `profile` | The provider name and a hash of the model aliases and IDs. It contains no path |
+
+`move` is `unavailable` on a keyword turn, and when the current route is unrated and no routed demand is known.
+
+Read the rows with these limits:
+
+- Each row starts from the table's route. It is one step, not a simulated `auto` session.
+- A live session keeps the demand that it accepted at its last move. Shadow uses the current route's capability.
+- Shadow sees no mode or catalog change, no re-entry after a fallback and no activity from earlier turns.
+
+[Evaluation](evaluation.md#traces-and-replay) covers trace export and replay.
 
 ## Checks
 
-Run `node --test test/auto-engine.test.mjs` for the design's §5.4 invariants and §3.3 move-evidence cases.
-The tests also cover failure occurrence deduplication, raw/effective demand, pins, native efforts, cache semantics,
-range/cash/context boundaries and a capability-monotonicity matrix across sparse catalogs and differing prices.
-No paid API calls or classifier calls are needed.
+```sh
+node --test test/auto-engine.test.mjs test/hook-auto.test.mjs test/hook-shadow.test.mjs
+```
+
+The tests call no paid API and no classifier. They cover the vote rules, each constraint, each move case, pins, reloads and the shadow fields.
