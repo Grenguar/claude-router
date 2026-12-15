@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A classifier endpoint setting of `.` or `..`, such as the Cloudflare account ID, counts as missing. The URL parser read it as a path step, so the request and your token went to another Cloudflare API path.
+
 ## 1.41.0 (2026-12-15)
 
 - Closing the `/model` picker or declining its switch, also `/model opus` on an older Opus, no longer turns routing off, and no longer counts as your move in **Cheaper → back up**. Picking the model you already run in the picker leaves routing on too; `/model <name>` with that model, or `/router off`, turns it off.
