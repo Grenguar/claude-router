@@ -35,7 +35,7 @@
     "access": "public"
   },
   "scripts": {
-    "setup": "npm ci --prefix tools --ignore-scripts && git config core.hooksPath scripts/git-hooks",
+    "setup": "npm ci --prefix tools --ignore-scripts && node scripts/install-git-hooks.mjs",
     "verify": "npm run check && npm run typecheck && npm test && npm run pack:dry && npm run validate && npm run test:plugin",
     "test": "node --test --test-timeout=8000 test/*.test.mjs experiments/mod-router/scripts/*.test.mjs",
     "test:ci": "node --test --test-timeout=8000 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./.github/test-reporter.mjs --test-reporter-destination=stdout test/*.test.mjs experiments/mod-router/scripts/*.test.mjs",
