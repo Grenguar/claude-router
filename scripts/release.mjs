@@ -1,13 +1,18 @@
 // The maintainer's release steps, scripted so every agent runs them the same way (CONTRIBUTING.md, Releases).
-// It edits only local files and prints the outward commands (merge, tag push) for the maintainer to approve.
+// It changes only this machine and prints the outward commands (merge, tag push) for the maintainer to approve.
 //   npm run release -- prepare 1.37.0   on branch release/1.37.0: sets both versions, dates `## Unreleased`
 //   npm run release -- tag 1.37.0       after the release PR merged: prints the signed-tag and push commands
 //   npm run release -- wait 1.37.0      waits up to 10 minutes for npm to serve the version
+//   npm run release -- install 1.37.0   updates every installed copy of the plugin on this machine and checks it
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const REPO = 'alexei-led/claude-router';
+const MARKETPLACE = 'alexei-led-claude-router';
+const PLUGIN = `router@${MARKETPLACE}`;
 const VERSIONED = ['package.json', '.claude-plugin/plugin.json'];
 const SEMVER = /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/;
 const WAIT_MS = 10 * 60_000;
@@ -39,11 +44,19 @@ export function withVersion(text, version) {
 export function tagCommands(version, mergeCommit) {
   return [
     `git tag -s v${version} ${mergeCommit} -m "router ${version}"`,
-    `git push origin v${version}   # from this release worktree: pre-push needs current tools/; release.yml publishes`,
+    `git push origin v${version}   # release.yml publishes`,
   ];
 }
 
-const run = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+/** The installed copies of the plugin that are not at `version`, each as `scope version`; throws when there are none. */
+export function outdated(installed, version) {
+  const copies = installed.plugins?.[PLUGIN] ?? [];
+  if (copies.length === 0) throw new Error(`${PLUGIN} is not installed here.`);
+  return copies.filter((copy) => copy.version !== version).map((copy) => `${copy.scope} ${copy.version}`);
+}
+
+const run = (cmd, args, cwd) =>
+  execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
 function localDate(now) {
   const pad = (n) => String(n).padStart(2, '0');
@@ -101,14 +114,29 @@ async function wait(version) {
   }
 }
 
+function install(version) {
+  const file = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'plugins', 'installed_plugins.json');
+  const installed = () => JSON.parse(readFileSync(file, 'utf8'));
+  if (outdated(installed(), version).length > 0) {
+    run('claude', ['plugin', 'marketplace', 'update', MARKETPLACE]);
+    // The CLI updates a project copy only from that project's directory.
+    for (const { scope, projectPath } of installed().plugins[PLUGIN])
+      run('claude', ['plugin', 'update', PLUGIN, '--scope', scope], projectPath ?? homedir());
+  }
+  const old = outdated(installed(), version);
+  if (old.length > 0) throw new Error(`still not at ${version}: ${old.join(', ')}.`);
+  console.log(`release: every installed copy of ${PLUGIN} is ${version}. Restart Claude Code sessions to load it.`);
+}
+
 export async function main([step, version]) {
-  if (!['prepare', 'tag', 'wait'].includes(step ?? '') || !SEMVER.test(version ?? '')) {
-    console.error('usage: npm run release -- prepare|tag|wait X.Y.Z');
+  if (!['prepare', 'tag', 'wait', 'install'].includes(step ?? '') || !SEMVER.test(version ?? '')) {
+    console.error('usage: npm run release -- prepare|tag|wait|install X.Y.Z');
     return 2;
   }
   try {
     if (step === 'prepare') prepare(version);
     else if (step === 'tag') tag(version);
+    else if (step === 'install') install(version);
     else await wait(version);
     return 0;
   } catch (error) {

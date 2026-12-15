@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { datedChangelog, main, tagCommands, withVersion } from '../scripts/release.mjs';
+import { datedChangelog, main, outdated, tagCommands, withVersion } from '../scripts/release.mjs';
 
 const LOG = '# Changelog\n\n## Unreleased\n\n- Fixed a route.\n\n## 1.0.0 (2026-01-01)\n\n- Old.\n';
 
@@ -43,6 +43,15 @@ test('the version is replaced in both real manifests without touching their form
 
 test('the tag command signs the merge commit with the router message', () => {
   assert.equal(tagCommands('1.1.0', 'abc123')[0], 'git tag -s v1.1.0 abc123 -m "router 1.1.0"');
+});
+
+test('install reports each copy that stayed on another version, and refuses when Router is not installed', () => {
+  const copies = (...versions) => ({
+    plugins: { 'router@alexei-led-claude-router': versions.map(([scope, version]) => ({ scope, version })) },
+  });
+  assert.deepEqual(outdated(copies(['user', '1.1.0'], ['project', '1.0.0']), '1.1.0'), ['project 1.0.0']);
+  assert.deepEqual(outdated(copies(['user', '1.1.0']), '1.1.0'), []);
+  assert.throws(() => outdated({ plugins: {} }, '1.1.0'), /not installed/);
 });
 
 test('a missing step or a version that is not semver prints usage and changes nothing', async () => {

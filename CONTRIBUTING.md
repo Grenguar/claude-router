@@ -10,7 +10,7 @@ Router is a Claude Code Mod: hooks that choose the model and effort of each turn
 
 You need Node 22 or newer (CI runs 24.15.0), `claude` on `PATH`, and `gitleaks` for the git hooks.
 
-1. Run `npm run setup` once per clone or worktree. It installs Biome and TypeScript into `tools/` and turns on the git hooks.
+1. Run `npm run setup` once per clone. It installs Biome and TypeScript into `tools/` and turns on the git hooks. A new worktree needs no setup: the hooks, `check`, `typecheck` and `format` install missing or old tools themselves.
 2. Start Claude Code with the checkout as a plugin. Load only one copy of Router in a session:
 
    ```sh
@@ -24,8 +24,8 @@ Do not run `npm install` at the root. The root has no lockfile, so Claude Code i
 ```mermaid
 flowchart LR
   E["Edit"] --> T["npm test"]
-  T --> C["git commit<br/>Biome, ShellCheck, gitleaks"]
-  C --> P["git push<br/>npm run verify, gitleaks"]
+  T --> C["git commit<br/>Biome fixes, types, ShellCheck, gitleaks"]
+  C --> P["git push<br/>npm run verify, gitleaks, PR rules"]
   P --> R["Pull request<br/>CI and PR rules"]
   classDef stay fill:#f1f5f9,stroke:#64748b,color:#0f172a
   classDef core fill:#ecfdf5,stroke:#059669,color:#064e3b
@@ -40,22 +40,25 @@ Every day:
 | `npm test` | Unit tests, 8 s limit each |
 | `npm run verify` | All of CI: `check`, `typecheck`, `test`, `pack:dry`, `validate`, `test:plugin`. Pre-push runs it |
 | `npm run check` | Biome lint and format. A warning fails |
-| `npm run format` | Rewrites the format |
+| `npm run format` | Fixes format, import order and what Biome can fix safely. The commit does this for staged files |
 | `npm run typecheck` | `tsc` over `lib/` and `hooks/` |
 | `npm run validate` | `claude plugin validate` on both manifests |
 | `npm run test:plugin` | Engine tests, `test/*.test.ts`. The engine refuses some faults that unit tests miss |
-| `npm run pr:check` | The PR rules: a CHANGELOG line, and no version change |
+| `npm run pr:check` | The PR rules: a CHANGELOG line, and no version change. Pre-push runs it as a warning |
+| `npm run live` | Drives a real Claude Code session in agterm with this checkout. The `live-check` skill says how |
 
 Only when the named thing changed:
 
 | Change | Run |
 | --- | --- |
-| Terminal UI | `npm run docs:images`, then commit `docs/*.svg` |
+| Terminal UI | `npm run docs:images`, then commit `docs/*.svg`. `npm test` fails when a picture is stale |
 | Desktop UI (`lib/ui/graphical/`, `lib/ui/model/`) | `npm run docs:desktop-images`, then commit `docs/images/*.png`. Needs Chrome (`CHROME` names the binary). ImageMagick shrinks the files |
 | Modes or default routes | `npm run docs:modes`. `npm test` fails when the matrix in `docs/routing.md` is stale |
 | A provider | `npm run test:providers`. Loopback API, no credentials, no paid calls |
 | Vendor prices | `npm run prices:check`. Add `-- --write` to update `lib/prices.mjs` |
 | Activity probe results | `npm run probe:results` |
+
+The commit stages its own fixes. It only checks a file that also has unstaged edits, and every file of a `git commit <path>`, so it never commits an edit you left out.
 
 If a hook fails, it names the fix. Do not skip it with `--no-verify`, because CI runs the same checks.
 
@@ -118,17 +121,20 @@ Rules that keep the layers apart:
 - Model slots (routes, fallbacks, classifier pins, docs and tests) name only the newest model of each family. Replace a superseded model instead of keeping it beside the new one, and prefer another family's newest over an older model of the same family. Model IDs that Claude Code itself sends stay as the engine sends them.
 - Before you delete a `lib/` export or parameter, grep `experiments/` as well. `experiments/mod-router/scripts/trace-eval.mjs` passes `decide()`'s `costs` parameter, and `npm test` runs its tests; removing that parameter once broke two of them.
 
+## Agent skills
+
+Project skills live in `.agents/skills/<name>`, where Pi and Codex find them; `.claude/skills/<name>` links there for Claude Code. `live-check` drives a real session, and `deliver` takes finished work to a release. A skill holds judgment; its commands live in `scripts/`. Delete a skill that no session uses.
+
 ## Pull requests
 
 - Branch from `main` (a `git worktree` is fine). One concern per PR; small commits with conventional prefixes (`fix:`, `feat:`, `docs:`, `test:`, `refactor:`) and a body that says why.
-- The pre-push hook runs `npm run verify`; `npm run pr:check` runs the PR rules below before you open the PR.
-- A user-visible change adds a line to `CHANGELOG.md` under `## Unreleased` (create it if absent), in the user's words; label the PR `skip-changelog` only when users cannot see the change. Don't bump the version: the maintainer cuts releases.
+- A user-visible change adds a line to `CHANGELOG.md` under `## Unreleased` (create it if absent), in the user's words; label the PR `skip-changelog` only when it changes `lib/` or `hooks/` and users cannot see the change. Don't bump the version: the maintainer cuts releases.
 - Update the docs your change makes stale: the table in [Where each fact lives](#where-each-fact-lives) names the owner of each fact.
 - `main` takes changes only through a PR, admins included, once the checks of `ci.yml` and `pr-rules.yml` pass; branch protection enforces this, not the git hooks. Fork PRs need a maintainer to approve the first CI run.
 
 ## Releases
 
-The maintainer cuts releases; an agent prepares one only when asked. `npm run release -- prepare|tag|wait X.Y.Z` (`scripts/release.mjs`) runs in a `release/X.Y.Z` worktree made from `origin/main`. It edits only local files, refuses while another release PR is open, and prints each next step, so every push, merge and tag stays the maintainer's call. Merge the release PR as a merge commit (`gh pr merge <n> -R alexei-led/claude-router --merge`), because `tag` looks for that merge commit. Push the tag from the release worktree: the pre-push hook needs its current `tools/`. `release.yml` checks the tag against `main`, `package.json` and the dated changelog section before it publishes; the early `E404 No match found` in its log is the pre-publish check, not a failure.
+The maintainer cuts releases; an agent prepares one only when asked. `npm run release -- prepare|tag|wait|install X.Y.Z` (`scripts/release.mjs`) runs in a `release/X.Y.Z` worktree made from `origin/main`. It edits only local files, refuses while another release PR is open, and prints each next step, so every push, merge and tag stays the maintainer's call. `install` is the exception: it updates the copies of the plugin on your machine. Merge the release PR as a merge commit (`gh pr merge <n> -R alexei-led/claude-router --merge`), because `tag` looks for that merge commit. `release.yml` checks the tag against `main`, `package.json` and the dated changelog section before it publishes; the early `E404 No match found` in its log is the pre-publish check, not a failure.
 
 Don't merge a content PR into `main` while a release PR from an older `main` is open.
 
