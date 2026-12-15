@@ -4,7 +4,7 @@ Ideas and minor issues that can wait for the next release. Add an item when you 
 
 ## Routing
 
-- **Failover attribution and resume.** `StopFailure` gives neither the model ID nor retry-after. Check attribution when Claude Code falls back after the last Router request. Decide whether to persist model holds across resume. Availability holds already back off; account holds persist. A resumed agent keeps its first model.
+- **Model holds across resume.** Decide whether to persist them: account holds outlive a session, model holds do not. A resumed agent keeps its first model.
 - **Incremental tool evidence.** Measure transcript reads on long tool loops. Share one snapshot per step before considering `PostToolUse` and `PostToolUseFailure`. Preserve rewind, compaction and interrupted-turn behavior.
 - **Session-credential classifier (1.41 candidate).** The [1.40 spike](docs/plans/2026-12-14-zero-key-classifier.md) found `$.model.complete` in the floor build, but its contract and runtime behavior there are not verified. First add a `test:plugin` engine test, which CI runs on `MIN_CLAUDE_CODE`. Then measure latency, routing quality, billing and hook recursion before an opt-in design. Ollama stays the explicit zero-key option.
 - **Classification while typing.** Defer until measured waits justify it. Never send a draft without explicit opt-in.
@@ -24,7 +24,7 @@ Ideas and minor issues that can wait for the next release. Add an item when you 
 ### P0
 
 - **Exact one-turn pin.** Let the developer pin a model and effort instead of a tier. Keep the selection through tool calls, then restore automatic routing. Explain a blocked pin instead of silently substituting another model.
-- **Named routing profiles.** Save and switch policies within a session. Reuse the trusted connection, model catalog and credentials. Show which profile applies to the project.
+- **Named routing profiles.** Save and switch policies within a session. Reuse the trusted connection, model catalog and credentials.
 - **Classifier-free routing.** Make local rules an explicit choice, distinct from missing credentials or a classifier outage. Use pins, task signals and a baseline for unknown work. Make no classifier calls, including reviews and subagent starts.
 - **Per-model cache policy.** Let models override the profile cache mode, write costs and sharing across efforts. Compare a warm incumbent with a cold switch in a mixed profile. Keep unknown cache reuse distinct from a miss.
 
@@ -33,7 +33,6 @@ Ideas and minor issues that can wait for the next release. Add an item when you 
 - **Task overrides.** Apply a mode, profile or model across turns until the developer clears it. Show the active override. Give a one-turn pin priority, then resume the task policy. Measure task boundaries before adding automatic expiry.
 - **Local System One.** Try the existing `system-one` adapter with Ollama at `/v1/systemone`. Compare tier, activity, phase, continuation and cold and warm latency with the current chat adapter. Keep the chat path for other models.
 - **Catalog diagnostics.** Compare the effective routes, Auto candidates, fallbacks and subagent models with a local `claude-proxy` catalog snapshot. Report missing IDs, effort conflicts and missing capability evidence separately. Do not change permissions or send prompts.
-- **Rejected candidates.** Show why Auto kept or excluded each alternative in the decision details. Distinguish hard limits, holds, missing evidence and cache costs.
 - **Operation classification in shadow.** Distinguish operations such as rename, refactor and diagnose from goal, phase and difficulty. Measure whether operation-specific evidence improves selection before changing live routes. Fall back to activity evidence for sparse results.
 - **Paired task evaluation.** Use the [paired benchmark proposal](docs/evaluation.md#paired-benchmark-proposal) to compare fixed strong and economical models, local rules, Table and Auto. Report acceptance, cost per accepted task, time, retries, switches, cache reuse, classifier overhead and manual overrides.
 
@@ -66,10 +65,10 @@ Ideas and minor issues that can wait for the next release. Add an item when you 
 ## Tests and code quality
 
 - `fitSegments` cannot shorten a first segment whose text parts are each no longer than the overflow (a route of short words in a window of about 14 columns); it draws the segment whole.
-- Add deterministic concurrent-store tests for writers racing a trace reset, conflict merge or failed write. Single-writer reset and failure tests already exist.
+- Add a hook test for a trace flush that merges a record another session wrote (`mergeHeld`). Reset, eviction and failed-write races already have tests.
 - Only `test/hook-store-calls.test.mjs` checks that a turn with classification off writes metrics once per outcome turn. Add a test if a later change touches `recordFinishedTurn`.
 - `types/index.d.ts` is outside `tsc -p tsconfig.json`; only plugin validation reads it, so `RouterActivityMetrics` drifted unnoticed in 1.40. Check whether it can join the tsconfig include, or tie the type to the JSDoc of `readMetrics`.
 - Pass a time zone to formatters so tests need not set `process.env.TZ`.
 - Test hover spans as band model data instead of inferring them from `left` and absolute positioning.
-- Split the large `hook-pane`, `hook-auto`, `auto-engine`, `config`, `panel` and view test files.
+- Split the largest test files: `auto-engine`, `replay`, `hook-failover`, `route`, `hook-replay-trace` and `hook-auto` each exceed 1,100 lines.
 - **Hook file size.** A call-graph scan of `hooks/native-router.mjs` on 2026-12-13 (4,992 lines) found about 2.5% that can move to `lib/`: almost every function takes `$` or router state. The one candidate is `shadowProposal` (about 120 lines, built from `lib/` calls, covered by about 60 hook tests). Measure again before you propose a wider split.
