@@ -3,6 +3,7 @@
 ## Unreleased
 
 - The band names the router profile when a session does not read `~/.claude/router.json`: the config folder when it is not `~/.claude`, then the provider, such as `claude-team · model-proxy`. A second account and a proxy launch no longer look like the default profile.
+- Router also masks lowercase key names with a prefix, such as `myapikey=` and `dbaccesskey:`, before it sends text to the classifier.
 
 ## 1.40.0 (2026-12-14)
 
