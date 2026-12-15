@@ -3163,7 +3163,8 @@ async function recordFinishedTurn($, router, turn, interrupted) {
     off,
   });
   router.afterDown = down.after ? { sessionId: turn.sessionId, watch: down.after } : null;
-  turn.after = down.event;
+  // A model switch during the turn has already settled its move (keepChosenModel).
+  turn.after = down.event ?? turn.after;
   const stats = turn.mode === 'off' ? null : await recordActivity($, router, turn);
   if (router.statsResets !== resets) return;
   const metrics = stats
@@ -4599,17 +4600,30 @@ const MANUAL_SWITCH_SOURCES = new Set(['picker', 'sdk']);
 // A person chose the session's model: routing turns off and keeps it.
 async function keepChosenModel($, router, reason) {
   let saved = /** @type {Promise<boolean> | null} */ (null);
-  const sessionId = router.afterDown ? await $.session.id().catch(() => null) : null;
+  const sessionId = router.afterDown || router.turnActivities.size ? await $.session.id().catch(() => null) : null;
   const held = router.afterDown;
-  if (held && sessionId === held.sessionId) {
-    const { event } = advanceDown(held.watch, { modelSwitch: true });
+  // A cheaper move is watched from its turn's end. During that turn the switch is already the move's outcome, and it
+  // replaces an older watch, as the turn's end would.
+  const turn = router.turnActivities.get(router.mainTurnId);
+  const { after, moved } =
+    turn?.sessionId === sessionId
+      ? advanceDown(null, {
+          ...turn,
+          fallback: turn.fallback || !turn.sent,
+          off: turn.offSwitches !== router.offSwitches,
+        })
+      : { after: null, moved: false };
+  const watch = after ?? (held?.sessionId === sessionId ? held.watch : null);
+  if (sessionId && watch) {
+    const { event } = advanceDown(watch, { modelSwitch: true });
     router.afterDown = null;
+    if (moved) turn.after = event;
     saved = addToLedger(
       $,
       router,
       'metrics',
-      (record, now) => recordMetrics(record, { event, now }),
-      held.sessionId,
+      (record, now) => recordMetrics(record, { moved, event, now }),
+      sessionId,
     ).catch(() => false);
   }
   await changeMode($, router, 'manual');

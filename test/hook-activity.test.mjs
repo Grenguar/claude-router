@@ -47,7 +47,7 @@ test('an interrupted Table downgrade counts the move and prints interrupted in t
   assert.match(text, /end +tools .* {2}interrupted$/m);
 });
 
-test('a model switch during the cheaper move turn drops the sample', async () => {
+test('a model switch during the cheaper move turn counts the move and the override', async () => {
   const h = harness(JEV_KEY);
   const model = 'claude-opus-5-5';
   const turnId = 'move';
@@ -60,15 +60,43 @@ test('a model switch during the cheaper move turn drops the sample', async () =>
   assert.equal(h.loop().decision.reason, 'downgrade');
   h.model('claude-sonnet-5-5');
   await h.event('classic.PostModelSwitch', { source: 'picker' });
+  // Changing their mind in the same turn is still one override of one move.
+  await h.event('classic.PostModelSwitch', { source: 'picker' });
   h.messages(async () => [user('Next.'), assistant('done')]);
   await h.event('turn.complete', { turnId });
-  assert.deepEqual(h.preferences.get('activity:metrics:v1:s1').afterDown, {
-    moves: 0,
-    escalated: 0,
-    overridden: 0,
-    interrupted: 0,
-  });
-  assert.equal(h.preferences.get('decisions:v1:s1').rows.at(-1).after, undefined);
+  const counts = { moves: 1, escalated: 0, overridden: 1, interrupted: 0 };
+  assert.deepEqual(h.preferences.get('activity:metrics:v1:s1').afterDown, counts);
+  assert.equal(h.preferences.get('decisions:v1:s1').rows.at(-1).after, 'overridden');
+  // The outcome ended the watch: a second switch adds nothing.
+  await h.event('classic.PostModelSwitch', { source: 'picker' });
+  assert.deepEqual(h.preferences.get('activity:metrics:v1:s1').afterDown, counts);
+});
+
+test('a model switch before the cheaper route was sent is no override', async () => {
+  const h = harness(JEV_KEY);
+  h.model('claude-opus-5-5');
+  answering(h, jevResponse('low', LOW));
+  await h.event('session.start', { cwd: '/fixture' });
+  await h.event('turn.start', { turnId: 'move', text: 'Next.' });
+  h.model('claude-sonnet-5-5');
+  await h.event('classic.PostModelSwitch', { source: 'picker' });
+  await h.event('turn.complete', { turnId: 'move' });
+  assert.equal(h.preferences.get('activity:metrics:v1:s1'), undefined);
+});
+
+test('Delete history in another session between a move and its override leaves no override without a move', async () => {
+  const h = harness(JEV_KEY);
+  h.files.set(CONFIG, JSON.stringify({ activityRouting: 'off' }));
+  h.model('claude-opus-5-5');
+  answering(h, jevResponse('low', LOW));
+  await h.event('session.start', { cwd: '/fixture' });
+  await turn(h, 't1', 'claude-opus-5-5');
+  assert.equal(h.preferences.get('activity:metrics:v1:s1').afterDown.moves, 1);
+  h.preferences.set('savings:reset:v1', Date.now() + 1);
+  h.preferences.delete('activity:metrics:v1:s1');
+  await h.event('classic.PostModelSwitch', { source: 'picker' });
+  const { moves, overridden } = h.preferences.get('activity:metrics:v1:s1')?.afterDown ?? { moves: 0, overridden: 0 };
+  assert.deepEqual({ moves, overridden }, { moves: 0, overridden: 0 });
 });
 
 test('a model switch during a watch counts once without adding a decision row', async () => {

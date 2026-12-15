@@ -709,3 +709,14 @@ test('a move interrupted on its first turn adds both the move and the interrupti
   const metrics = recordMetrics(emptyMetrics(), { moved, event });
   assert.deepEqual(metrics.afterDown, { moves: 1, escalated: 0, overridden: 0, interrupted: 1 });
 });
+
+test('an outcome counts only in a record that holds its move', () => {
+  // Delete history in another session empties the record between a move and its outcome.
+  const empty = emptyMetrics();
+  for (const event of ['escalated', 'overridden', 'interrupted'])
+    assert.equal(recordMetrics(empty, { event, now: 5 }), empty, event);
+  const moved = recordMetrics(empty, { moved: true, event: 'moved', now: 5 });
+  const back = recordMetrics(moved, { event: 'overridden', now: 6 });
+  assert.deepEqual(back.afterDown, { moves: 1, escalated: 0, overridden: 1, interrupted: 0 });
+  assert.equal(recordMetrics(back, { event: 'escalated', now: 7 }), back);
+});

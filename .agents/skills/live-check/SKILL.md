@@ -22,4 +22,6 @@ npm run live -- stop                  # always, also after a failure
 
 - To force a setting, write `~/.cache/router-live/project/.claude/router.local.json` before `start` and delete it after. `{"routingEngine":"shadow"}` sets the engine; `{"classifiers":{"jev":{"timeoutMs":1}}}` makes the classifier fail.
 - Do not press Save in the pane: it writes the person's own `~/.claude/router.json`.
+- Do not confirm a `/model` switch: it saves the model as the person's default in `~/.claude/settings.json`. To test a switch, open `/model` and press Esc, or press `s` for this session only.
+- Press **Keep**, never **Delete**, after **Delete history**: the records are shared with other checkouts.
 - A Select control shows no focus in the text, so ask the person to use it. Folder trust is also theirs to accept.
