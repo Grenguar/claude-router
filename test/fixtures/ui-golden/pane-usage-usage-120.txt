@@ -68,6 +68,7 @@ Box flexDirection="column"
       "this session · your model "
     Text color="#e0708a" weight="semibold"
       "Opus 5.5 · xhigh"
+  Button dimColor=true key="delete-history" label="Delete history"
   Text
     " "
   Box
@@ -363,6 +364,3 @@ Box flexDirection="column"
     "  not invoices or measured quota savings"
   Text dimColor=true
     "  answer quality not measured"
-  Text
-    " "
-  Button dimColor=true key="delete-history" label="Delete history"

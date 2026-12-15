@@ -749,6 +749,19 @@ test('a narrow pane puts a bar’s note under it', () => {
   assert.equal(lines[at + 1], '                   16 of 20');
 });
 
+test('a note under its bar breaks between its parts, and inside one only where the part is wider than the pane', () => {
+  const activityMetrics = { ...METRICS, afterDown: { moves: 40, escalated: 1, overridden: 2, interrupted: 1 } };
+  const props = view({ tab: 'classifier', activityStore: null, activityMetrics });
+  const noteAt = (columns) => {
+    const lines = screen(renderPanel(ELEMENTS, DEFAULTS, props, null, quiet, { columns }));
+    const at = lines.findIndex((line) => line.startsWith('Cheaper → back up'));
+    return lines.slice(at + 1).map((line) => line.trim());
+  };
+  assert.deepEqual(noteAt(56), ['3 of 40 cheaper moves · 2 by you', '1 interrupted']);
+  assert.deepEqual(noteAt(44), ['3 of 40 cheaper moves', '2 by you · 1 interrupted']);
+  assert.deepEqual(noteAt(36), ['3 of 40 cheaper', 'moves', '2 by you', '1 interrupted']);
+});
+
 test('the deadline line compares the active classifier’s wait with its deadline', () => {
   const deadline = (props, config) => classifierLines(props, config).find((line) => line.startsWith('Deadline'));
   assert.equal(deadline({ activityMetrics: METRICS }), 'Deadline    1500 ▾      p95 ≤ 350 ms over 20 turns');

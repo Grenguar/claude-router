@@ -378,7 +378,8 @@ test('Usage and Now show the session’s agents by model, who picked it, and wha
   await finish(h, 'w1', 'claude-opus-5-5');
   await press(h, 'tab-usage');
   const lines = screen(await h.render());
-  assert.deepEqual(lines.slice(6, 13), [
+  const summary = lines.indexOf('−$0.49 (−86%) vs unrouted');
+  assert.deepEqual(lines.slice(summary, summary + 7), [
     '−$0.49 (−86%) vs unrouted',
     '',
     '                              cost    vs unrouted    unrouted',
