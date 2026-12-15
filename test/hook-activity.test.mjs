@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readUsage, summarize } from '../lib/usage.mjs';
-import { answering, band, CONFIG, drain, harness, JEV_KEY, start, step, texts } from './harness.mjs';
+import { answering, band, CONFIG, drain, harness, JEV_KEY, start, step, switchModel, texts } from './harness.mjs';
 import { assistant, jevResponse, savedCounts, savedStats, sessionOf, toolResult, user } from './helpers.mjs';
 
 const LOW = { micro: 0, low: 0.95, medium: 0.05, high: 0, uncertain: 0 };
@@ -109,9 +109,7 @@ test('a model switch during a watch counts once without adding a decision row', 
   assert.equal(h.loop().decision.reason, 'downgrade');
   const rows = h.preferences.get('decisions:v1:s1').rows;
   assert.equal(rows.at(-1).after, 'moved');
-  h.model('claude-haiku-5-5');
-  await h.event('command.run', { command: 'model', origin: { kind: 'user' } });
-  await h.event('classic.PostModelSwitch', { source: 'picker' });
+  await switchModel(h, 'claude-haiku-5-5');
   assert.deepEqual(h.preferences.get('activity:metrics:v1:s1').afterDown, {
     moves: 1,
     escalated: 0,

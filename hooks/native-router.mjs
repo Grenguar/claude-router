@@ -386,6 +386,8 @@ function createRouter(options) {
     afterDown: null,
     // Counts every switch to routing off; a turn compares it with its own start to see routing went off meanwhile.
     offSwitches: 0,
+    // Whether a person, not a plugin, ran the last `/model`: whose a 'command' model switch is.
+    modelTyped: false,
     // Each turn's routed replies (replyEntry) until turn.complete adds them to the session's usage record.
     turnUsage: new Map(),
     // The counts kept across sessions, by LEDGERS kind: this session's record (`own`, `{ sessionId, record }`), held
@@ -4597,8 +4599,15 @@ const MODEL_SELECTED_MANUALLY = 'model selected manually';
 const MAX_RERUNS = 2;
 const MANUAL_SWITCH_SOURCES = new Set(['picker', 'sdk']);
 
-// A person chose the session's model: routing turns off and keeps it.
-async function keepChosenModel($, router, reason) {
+// Whether `/model <name>` names the model the session runs: its full id, or its family as Claude Code's alias for it.
+function namesModel(name, id) {
+  const [typed, running] = [name, id].map((one) => (one ?? '').trim().toLowerCase());
+  return typed !== '' && [running, running.replace(/^claude-([a-z]+)-[\d-]+/, '$1')].includes(typed);
+}
+
+// A person chose the session's model: routing turns off and keeps it. `model` is the one a switch event names, which
+// the session can still report as the old one.
+async function keepChosenModel($, router, reason, model = /** @type {string | undefined} */ (undefined)) {
   let saved = /** @type {Promise<boolean> | null} */ (null);
   const sessionId = router.afterDown || router.turnActivities.size ? await $.session.id().catch(() => null) : null;
   const held = router.afterDown;
@@ -4628,7 +4637,23 @@ async function keepChosenModel($, router, reason) {
   }
   await changeMode($, router, 'manual');
   const metrics = (await saved) ? ledgerView(router, ['metrics']) : {};
-  await updateView($, router, { ...metrics, nativeModel: await $.session.model(), ...(reason ? { reason } : {}) });
+  await updateView($, router, {
+    ...metrics,
+    nativeModel: model ?? (await $.session.model()),
+    ...(reason ? { reason } : {}),
+  });
+}
+
+// `/model` is not a choice yet: the person can close the picker or decline the switch, and during a turn the command
+// returns before they answer. The switch raises classic.PostModelSwitch; a cancel raises nothing. Naming the model the
+// session already runs raises nothing either, but says to keep it.
+async function modelCommand($, router, e, next) {
+  const typed = e.origin.kind !== 'plugin';
+  router.modelTyped = typed;
+  const keeps = typed && namesModel(e.args, await $.session.model().catch(() => null));
+  const result = await next(e);
+  if (keeps) await keepChosenModel($, router, MODEL_SELECTED_MANUALLY);
+  return result;
 }
 
 // The request an API error ended, read as `StopFailure` arrives: by the time its hold is written, the next turn can
@@ -5069,11 +5094,7 @@ export function register(on, options) {
     return result;
   });
 
-  on('command.run', { command: 'model' }, async ($, e, next) => {
-    const result = await next(e);
-    if (e.origin.kind !== 'plugin') await keepChosenModel($, router, MODEL_SELECTED_MANUALLY);
-    return result;
-  });
+  on('command.run', { command: 'model' }, ($, e, next) => modelCommand($, router, e, next));
 
   on('config.set', { key: 'model' }, async ($, e, next) => {
     const result = await next(e);
@@ -5081,11 +5102,12 @@ export function register(on, options) {
     return result;
   });
 
-  // A switch the two hooks above never see: the model picker's shortcut, or set_model from the SDK, an IDE or Remote
-  // Control. A 'command' switch is theirs (they know a plugin's own /model); 'auto' and 'resume' are no one's choice.
+  // The model picker, set_model from the SDK, an IDE or Remote Control, or a `/model <name>` a person typed: a plugin's
+  // own /model is a 'command' too. 'auto' and 'resume' are no one's choice.
   on('classic.PostModelSwitch', async ($, e, next) => {
     const result = await next(e);
-    if (MANUAL_SWITCH_SOURCES.has(e.source)) await keepChosenModel($, router, MODEL_SELECTED_MANUALLY);
+    if (MANUAL_SWITCH_SOURCES.has(e.source) || (e.source === 'command' && router.modelTyped))
+      await keepChosenModel($, router, MODEL_SELECTED_MANUALLY, e.to_model);
     return result;
   });
 

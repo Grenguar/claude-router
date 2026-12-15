@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Closing the `/model` picker or declining its switch no longer turns routing off, and no longer counts as your move in **Cheaper → back up**. Picking the model you already run in the picker leaves routing on too; `/model <name>` with that model, or `/router off`, turns it off.
 - **Delete history** sits near the top of the terminal's Usage tab, so a short pane no longer hides it or its question.
 - A note under a bar on the Classifier tab breaks between its parts in a narrow terminal, not inside one.
 - A model can have its own `cache` settings in `router.json`, so a profile that mixes Claude with DeepSeek, GLM or GPT prices each one by its own provider's cache. Auto can then pick a cheaper model it used to overprice, and the savings figures no longer charge Claude for tokens another provider's cache missed. Nothing changes until you set `models.<alias>.cache`.

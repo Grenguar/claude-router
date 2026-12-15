@@ -5,7 +5,7 @@ import { DEFAULTS } from '../lib/config.mjs';
 import { comparedModel } from '../lib/display.mjs';
 import { modelAlias } from '../lib/savings.mjs';
 import { readUsage, summarize } from '../lib/usage.mjs';
-import { answering, drain, harness, JEV_KEY, press, step } from './harness.mjs';
+import { answering, drain, harness, JEV_KEY, press, step, switchModel } from './harness.mjs';
 import { assistant, jevResponse, sessionOf, user } from './helpers.mjs';
 
 // Your model's simulated cache: the one kept for the model /model selects.
@@ -116,8 +116,7 @@ test('after a /model change the session stays against the model each reply ran a
   await turn(h, 't1', 'claude-haiku-5-5');
   const before = sessionOf(h);
   assert.equal(comparedModel(DEFAULTS, h.view(), before), 'Haiku 5.5 · medium');
-  h.model('claude-opus-5-5');
-  await h.event('command.run', { command: 'model', origin: { kind: 'user' } });
+  await switchModel(h, 'claude-opus-5-5');
   const after = sessionOf(h);
   assert.deepEqual([after.replies, after.yoursUsd], [before.replies, before.yoursUsd]);
   assert.equal(comparedModel(DEFAULTS, h.view(), after), 'Haiku 5.5');

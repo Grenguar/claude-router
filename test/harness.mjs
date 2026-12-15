@@ -453,6 +453,13 @@ export const TINY_ROUTER = JSON.stringify({
 
 export const step = { turnId: 't1', index: 0, model: 'claude-haiku-5-5', effort: 'medium', messageCount: 1 };
 
+// A person's confirmed `/model <name>`, with the events Claude Code raises for it.
+export async function switchModel(h, to) {
+  await h.event('command.run', { command: 'model', origin: { kind: 'composer' }, args: to });
+  h.model(to);
+  await h.event('classic.PostModelSwitch', { requested_model: to, to_model: to, source: 'command' });
+}
+
 export const start = async (h) => {
   await h.event('session.start', { cwd: '/fixture' });
   await h.event('turn.start', { turnId: 't1', text: 'One edit.' });
