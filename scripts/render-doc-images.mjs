@@ -1,5 +1,5 @@
 // Draws the band and pane pictures in docs/ from the real render functions, with sample readings.
-// Run after a UI change: npm run docs:images. The layout is a plain row/column flow, not Claude Code's renderer.
+// Run after a UI change: npm run docs:images; a test fails while a picture is stale. The layout is a plain row/column flow, not Claude Code's renderer.
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { renderBand } from '../lib/band.mjs';
@@ -7,6 +7,8 @@ import { renderPanel } from '../lib/panel.mjs';
 import { COLUMNS, classifierConfig, config, NOW, paneViews, shadowConfig, states, usage } from './doc-samples.mjs';
 
 const OUT = fileURLToPath(new URL('../docs', import.meta.url));
+/** Each picture's SVG by its file name in docs/. @type {Map<string, string>} */
+export const pictures = new Map();
 const element = (type) => (props) => ({ type, props });
 const elements = { Box: element('Box'), Text: element('Text'), Button: element('Button'), Select: element('Select') };
 const noop = () => {};
@@ -187,8 +189,8 @@ for (const [caption, view, hover, readings = usage] of states) {
   parts.push(runsSvg(lines, 24, y + 8 + 18));
   y += 8 + lines.length * LH + 10 + 28;
 }
-writeFileSync(
-  `${OUT}/router-band.svg`,
+pictures.set(
+  'router-band.svg',
   svg({
     title: 'The Router band above the Claude Code prompt',
     desc: 'Eight band states drawn by the router code: routed to high, two rows on a Claude plan with the hover controls shown, two rows on an API key, a pending pin, a missing classifier key, routing off, an activity move with activity routing on, and cost mode set for the session.',
@@ -211,7 +213,7 @@ function pane(view, title, desc, file, paneConfig = config, columns = COLUMNS) {
   const w = Math.ceil(cols * CW + 48);
   const h = lines.length * LH + 40;
   const body = `<rect x="10" y="10" width="${w - 20}" height="${h - 20}" rx="6" fill="none" stroke="#3f5f8f"/>\n${runsSvg(lines, 24, 34)}`;
-  writeFileSync(`${OUT}/${file}`, svg({ title, desc, body, w, h }));
+  pictures.set(file, svg({ title, desc, body, w, h }));
 }
 pane(
   paneViews.routes,
@@ -262,4 +264,8 @@ pane(
   config,
   null,
 );
-console.log(`wrote router-band.svg and the Now, Routes, Policy, Classifier and Usage pane pictures to ${OUT}`);
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  for (const [file, text] of pictures) writeFileSync(`${OUT}/${file}`, text);
+  console.log(`wrote ${[...pictures.keys()].join(', ')} to ${OUT}`);
+}
