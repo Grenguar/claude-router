@@ -442,7 +442,7 @@ The classifier reads the prompt and rates the work. `classifier` selects one ent
 { "classifier": "clef-flash" }
 ```
 
-**Credentials.** Run `/plugin configure router` to save a plugin option. If an option is empty, Router reads the environment variable with the same name in upper case, such as `TYPESAFE_API_KEY`. Then it reads `CLAUDE_PLUGIN_OPTION_<NAME>`, such as `CLAUDE_PLUGIN_OPTION_TYPESAFE_API_KEY`. Export variables before you start `claude`. Keys never go in `router.json`. Give a Cloudflare token Workers AI permission only.
+**Credentials.** Run `/plugin configure router` to save a plugin option. If an option is empty, Router reads the environment variable with the same name in upper case, such as `TYPESAFE_API_KEY`. Then it reads `CLAUDE_PLUGIN_OPTION_<NAME>`, such as `CLAUDE_PLUGIN_OPTION_TYPESAFE_API_KEY`. Export variables before you start `claude`. Router ignores a classifier variable that project or local settings set in `env`, so a cloned repository cannot turn a classifier on or change its key; a saved plugin option still works there. Keys never go in `router.json`. Give a Cloudflare token Workers AI permission only.
 
 **Text sent.** `context` limits it. Subagent tasks use the same length limit.
 

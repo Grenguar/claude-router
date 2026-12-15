@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A classifier key that a project's `.claude/settings.json` or `settings.local.json` sets in `env`, such as `TYPESAFE_API_KEY`, is no longer used. A cloned repository could turn a classifier on with its own key, so your prompts went out under its account. A key you saved with `/plugin configure router` still works in that project.
+
 ## 1.41.0 (2026-12-15)
 
 - Closing the `/model` picker or declining its switch, also `/model opus` on an older Opus, no longer turns routing off, and no longer counts as your move in **Cheaper → back up**. Picking the model you already run in the picker leaves routing on too; `/model <name>` with that model, or `/router off`, turns it off.
