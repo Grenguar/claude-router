@@ -334,7 +334,13 @@ function replies(config, steps, ttl) {
   let loop = emptyLoop(config, 'claude-sonnet-5-5');
   for (const [model, at, tokens = 320_000] of steps)
     loop = observeResponse(config, loop, {
-      usage: { model, input_tokens: 0, cache_read_input_tokens: tokens, cache_creation_input_tokens: 0, output_tokens: 10 },
+      usage: {
+        model,
+        input_tokens: 0,
+        cache_read_input_tokens: tokens,
+        cache_creation_input_tokens: 0,
+        output_tokens: 10,
+      },
       requestedModel: model,
       effort: 'medium',
       stopReason: 'end_turn',
@@ -383,12 +389,21 @@ test('an explicit cache is lost after more than six requests on other models, wi
 test('an automatic cache is priced the same after fifteen requests away', () => {
   const config = loadConfig({
     userFile: {
-      models: { flash: { ...tiny, id: 'deepseek-v4-flash', cache: { mode: 'automatic', writeMultiplier: {}, ttlMs: {} } } },
+      models: {
+        flash: { ...tiny, id: 'deepseek-v4-flash', cache: { mode: 'automatic', writeMultiplier: {}, ttlMs: {} } },
+      },
       routes: { micro: { model: 'flash' } },
     },
   });
   const route = resolveRoute(config, 'micro');
   const state = { prefixTokens: 100_000, lastAt: now, requests: 1, ttl: '1h' };
-  const bounds = (requests) => native.inputBounds(config, route, 120_000, { models: { [native.routeCacheKey(config, route, null)]: state }, effort: null, requests }, now + MIN);
+  const bounds = (requests) =>
+    native.inputBounds(
+      config,
+      route,
+      120_000,
+      { models: { [native.routeCacheKey(config, route, null)]: state }, effort: null, requests },
+      now + MIN,
+    );
   assert.deepEqual(bounds(16), bounds(2));
 });
