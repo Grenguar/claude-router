@@ -380,12 +380,14 @@ For `cost` and `quality` with `table` or `shadow`, change the field under `modes
 | `activityMass` | 0.6 | | | Lowest probability for an activity or phase to apply |
 | `reviewEveryRequests` | 4 | | | Requests between reviews inside a turn. 0 turns reviews off |
 | `cashCapUsd` | 2 | | | Highest estimated cold cache write on a `credits` model |
+| `returnRule` | `shadow` | | | `apply`, `shadow` or `off`: whether a switch counts the way back to a Claude model whose cache the lookback would lose |
 
 Support is the classifier's total probability for the tiers in that direction. Before the first measured reply of a conversation, one vote is enough.
 
 - Support, confidence and mass values are 0 to 1. Votes, `downgradeHorizonTurns` and `escalationHoldTurns` are whole numbers from 1.
 - `reviewEveryRequests` and `minDwellRequests` are whole numbers from 0. A pivot must be above 0.
 - `cashCapUsd` limits one estimated write. It does not limit output or session spend.
+- `returnRule` is a word, not a number. A Claude cache is lost once more than six requests go to other models. With `apply`, leaving a warm Claude model adds the expected late rewrite to the switch cost, and a return on its last two warm requests is credited the same amount. The votes and the dwell still apply. `shadow` decides as `off` and records the move that `apply` would make; the default stays `shadow` because replay on synthetic episodes did not show a lower cost. Tier moves, route moves and activity moves are all recorded this way. The credit for a return only helps upgrades under the default `minDwellRequests` (8): a downgrade back needs more requests than the lookback of six, so it is out of the window before the dwell ends.
 
 `modes` takes only `cost` and `quality`, and only a `policy` object in each:
 

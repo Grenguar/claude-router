@@ -1824,3 +1824,45 @@ test('a model on its provider’s automatic cache is ranked without a cache-writ
   assert.deepEqual(targetWith({ cache: { mode: 'automatic' } }), { model: 'flash', effort: 'high' });
   assert.deepEqual(targetWith({ id: 'glm-flash' }), { model: 'flash', effort: 'high' });
 });
+
+test('the return rule holds a downgrade from a warm explicit cache; shadow moves as without it and records the hold', () => {
+  const spec = (capability, input) => ({
+    input,
+    cacheRead: input / 10,
+    output: input * 2,
+    contextWindow: 1_000_000,
+    efforts: [],
+    billing: 'plan',
+    capability: { default: capability },
+  });
+  const decided = (returnRule, mass) => {
+    const cfg = {
+      ...loadConfig({ userFile: { policy: { returnRule } } }),
+      models: { a: { ...spec(3, 4), id: 'claude-opus-5-5' }, b: { ...spec(1, 1), id: 'claude-haiku-5-5' } },
+    };
+    const f = {
+      ...facts({ contextTokens: 150_000, lastRequest: { tokens: 150_000, outputTokens: 0 }, requests: 5 }),
+      models: { 'claude-opus-5-5': { prefixTokens: 150_000, lastAt: T0, requests: 5, ttl: '1h' } },
+    };
+    const candidates = assessCandidates({ config: cfg, incumbent: route('a'), facts: f, now: T0 + 1000 });
+    const proposed = candidates.find((c) => c.route.model === 'b');
+    return decideMove({
+      config: cfg,
+      state: { ...initialAutoState({ demand: 1, routedDemand: 3 }), turn: 20 },
+      demandResult: { raw: 1, level: 1, escalated: false },
+      target: { route: proposed.route, capability: proposed.capability, estimate: proposed.estimate },
+      candidates,
+      advice: advice('low', { low: mass, high: 1 - mass }),
+      facts: f,
+      now: T0 + 1000,
+    });
+  };
+  const [off, apply, shadow] = ['off', 'apply', 'shadow'].map((rule) => decided(rule, 0.92));
+  assert.equal(off.move, true);
+  assert.equal(apply.reason, 'downgrade-pending');
+  assert.equal(shadow.move, true);
+  assert.equal(shadow.evidence.returnRule.reason, 'downgrade-pending');
+  assert.equal(shadow.evidence.taxUsd, off.evidence.taxUsd);
+  // A move both would make leaves nothing to record.
+  assert.equal(decided('shadow', 0.95).evidence.returnRule, undefined);
+});

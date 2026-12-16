@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { lateralMove } from '../lib/activity.mjs';
 import { aliveMs, emptyLearned, hitChance, learnReply, readLearned } from '../lib/cache-model.mjs';
 import { DEFAULTS, loadConfig, resolveRoute } from '../lib/config.mjs';
 import * as native from '../lib/cost.mjs';
@@ -617,6 +618,91 @@ test('a prompt that shrank a little and fully read its cache is a hit, not a mis
     tokens: 100_000,
   });
   assert.deepEqual(missed.models.k.gap[0], [0, 1]);
+});
+
+// The return rule: a model with a lookback limit loses its cache after six requests elsewhere, so leaving it costs the
+// late rewrite that a late return would pay, and a return on the last warm requests saves it.
+const RULE = loadConfig({ userFile: { policy: { returnRule: 'apply' } } });
+const SONNET = { model: 'sonnet', effort: 'xhigh' };
+const OPUS_X = { model: 'opus', effort: 'xhigh' };
+const sonnetAt = (requests) => ({
+  effort: 'xhigh',
+  requests,
+  lastRequest: { tokens: 100_000, outputTokens: 1000 },
+  models: { 'claude-sonnet-5-5': { prefixTokens: 100_000, lastAt: now, requests: 10, ttl: '1h' } },
+});
+
+test('leaving a warm explicit cache costs the expected late rewrite, only when the rule applies', () => {
+  const write = ((2 * 2 - 0.1) * 100_000) / 1e6;
+  near(
+    native.returnAdjustmentUsd(RULE, OPUS_X, SONNET, sonnetAt(10), now),
+    native.RETURN_CHANCE * native.LATE_RETURN_SHARE * write,
+  );
+  for (const returnRule of ['off', 'shadow'])
+    assert.equal(
+      native.returnAdjustmentUsd(
+        loadConfig({ userFile: { policy: { returnRule } } }),
+        OPUS_X,
+        SONNET,
+        sonnetAt(10),
+        now,
+      ),
+      0,
+    );
+  // The same model at another effort shares its cache: nothing is left.
+  assert.equal(native.returnAdjustmentUsd(RULE, { model: 'sonnet', effort: 'high' }, SONNET, sonnetAt(10), now), 0);
+});
+
+test('a return on the last two warm requests is credited the write it saves, and a later one is not', () => {
+  const credit = (requests) => native.returnAdjustmentUsd(RULE, SONNET, OPUS_X, sonnetAt(requests), now);
+  assert.ok(credit(15) < 0, 'five requests away: the last but one warm request');
+  assert.ok(credit(16) < 0, 'six requests away: the last warm request');
+  near(credit(15), -native.RETURN_CHANCE * native.LATE_RETURN_SHARE * (((2 * 2 - 0.1) * 100_000) / 1e6));
+  assert.equal(credit(14), 0, 'four away: the return is cheap anyway');
+  assert.equal(credit(17), 0, 'seven away: the cache is lost, nothing to save');
+});
+
+test('a cache without a lookback limit has no return cost', () => {
+  const config = loadConfig({
+    userFile: {
+      policy: { returnRule: 'apply' },
+      models: {
+        flash: { ...tiny, id: 'deepseek-v4-flash', cache: { mode: 'automatic', writeMultiplier: {}, ttlMs: {} } },
+      },
+      routes: { micro: { model: 'flash' } },
+    },
+  });
+  const flash = { model: 'flash', effort: null };
+  const f = {
+    requests: 3,
+    lastRequest: { tokens: 100_000, outputTokens: 1000 },
+    models: { 'deepseek-v4-flash': { prefixTokens: 100_000, lastAt: now, requests: 3 } },
+  };
+  assert.equal(native.returnAdjustmentUsd(config, OPUS_X, flash, f, now), 0);
+});
+
+test('an activity move in shadow runs as without the rule and records what applying it would do', () => {
+  const ask = (returnRule, mass) =>
+    lateralMove({
+      config: loadConfig({ userFile: { policy: { returnRule } } }),
+      from: SONNET,
+      to: OPUS_X,
+      mass,
+      hold: false,
+      facts: sonnetAt(10),
+      now,
+      costs: native,
+    });
+  // A mass just over the bar without the rule, which the rule's extra cost for leaving a warm cache lifts above it.
+  const bar = ask('off', 0).estimate.threshold;
+  const mass = bar + 1e-6;
+  assert.equal(ask('off', mass).move, true);
+  assert.equal(ask('apply', mass).move, false);
+  const shadow = ask('shadow', mass);
+  assert.equal(shadow.move, true);
+  assert.deepEqual(shadow.estimate.returnRule, { move: false, reason: 'activity-pending' });
+  assert.equal(ask('off', mass).estimate.returnRule, undefined);
+  assert.equal(ask('shadow', 1).estimate.returnRule, undefined, 'both ways agree: nothing to record');
 });
 
 test('what was learned belongs to the model id: any effort and the [1m] suffix share it', () => {

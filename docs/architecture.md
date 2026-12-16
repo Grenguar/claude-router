@@ -264,6 +264,8 @@ bar = base + slope * tax / (tax + pivot)
 
 The tax is the estimated extra cost of the switch, never below zero. Upgrades use `upgradeBase`, `upgradeSlope` and `upgradePivotUsd`. Downgrades use `downgradeMass`, `downgradeSlope` and `downgradePivotUsd`. For a downgrade, the tax is net of the savings over `downgradeHorizonTurns` turns. A `jump` skips this bar and the votes. It needs an answer two or more tiers up, with `jumpConfidence`.
 
+With `policy.returnRule: apply`, the tax also counts the way back (`returnAdjustmentUsd` in `lib/cost.mjs`). Leaving a warm Claude model adds `RETURN_CHANCE * LATE_RETURN_SHARE` of the rewrite that a return after the lookback would pay (0.4 of switches come back, 0.45 of those late: defaults from one developer's sessions, not learned). A move back to a model on its last two warm requests subtracts the same amount. Only explicit caches with a lookback limit count. In `shadow`, `decide`, `decideMove` and `lateralMove` run both ways, keep the move without the rule and put the other one in the estimate as `returnRule`.
+
 ### Context fit
 
 | Fact | Rule |
