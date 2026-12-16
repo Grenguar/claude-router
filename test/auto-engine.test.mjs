@@ -1797,7 +1797,7 @@ test('plan-equivalent fallback retains a stronger cash-capped route in the outco
 
 test('a model on its provider’s automatic cache is ranked without a cache-write premium', () => {
   const flash = {
-    id: 'glm-flash',
+    id: 'custom-flash',
     input: 0.15,
     output: 0.5,
     cacheRead: 0.02,
@@ -1818,7 +1818,9 @@ test('a model on its provider’s automatic cache is ranked without a cache-writ
       state: initialAutoState({ demand: 1 }),
     }).target.route;
   };
-  // A cold prompt on Haiku costs twice $0.10; Flash costs $0.15 as a miss, or twice that as a write.
+  // A cold prompt on Haiku costs twice $0.10; Flash costs $0.15 as a miss, or twice that as a write. An ID that names
+  // no provider family keeps the profile's explicit cache, one that names GLM gets the automatic one.
   assert.deepEqual(targetWith({}), { model: 'haiku', effort: 'high' });
   assert.deepEqual(targetWith({ cache: { mode: 'automatic' } }), { model: 'flash', effort: 'high' });
+  assert.deepEqual(targetWith({ id: 'glm-flash' }), { model: 'flash', effort: 'high' });
 });

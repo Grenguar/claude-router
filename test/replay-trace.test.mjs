@@ -831,3 +831,11 @@ test('normalized progress bounds require every evidence index to precede its cur
   assert.equal(validProgressBounds({ ...progress, check: { index: 3, ok: true } }), false);
   assert.equal(completedFromTrace({ ...progress, check: { index: 3, ok: true } }, 1, null), false);
 });
+
+test('trace loop keeps the request index and TTL of per-model cache state', () => {
+  const models = {
+    sonnet: { lastAt: 5, prefixTokens: 320000, requests: 4, ttl: '1h' },
+    opus: { lastAt: 6, ttl: 'bogus' },
+  };
+  assert.deepEqual(traceLoop({ models }).models, { sonnet: models.sonnet, opus: { lastAt: 6 } });
+});

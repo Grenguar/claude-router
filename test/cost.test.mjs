@@ -3,6 +3,7 @@ import test from 'node:test';
 import { DEFAULTS, loadConfig, resolveRoute } from '../lib/config.mjs';
 import * as native from '../lib/cost.mjs';
 import { cashGate, decide, initialState } from '../lib/policy.mjs';
+import { emptyLoop, observeResponse } from '../lib/route.mjs';
 import { advice as adviceOf } from './helpers.mjs';
 
 const now = 1_000_000;
@@ -325,4 +326,142 @@ test('the cold-write cap uses the write price of the model’s own cache', () =>
   // $0.03 as a miss passes the cap; the profile's one-hour write would price it at $0.06.
   assert.equal(cashGate(capped, FLASH, at(100_000), now, native).blocked, false);
   assert.equal(cashGate(capped, FLASH, at(200_000), now, native).blocked, true);
+});
+
+test('a non-Claude model with no cache of its own is priced as automatic in a profile with Claude’s explicit cache', () => {
+  const config = loadConfig({
+    userFile: {
+      models: {
+        mine: { ...MIXED.models.flash, id: 'my-gateway-model', cache: undefined },
+        glm: { ...MIXED.models.flash, id: 'glm-5.4[1m]', cache: undefined },
+        gpt: { ...MIXED.models.flash, id: 'gpt-5.5', cache: undefined },
+        kimi: { ...MIXED.models.flash, id: 'kimi-k3.1-pro[1m]', cache: { mode: 'explicit' } },
+      },
+    },
+  });
+  assert.equal(config.cache.mode, 'explicit');
+  for (const id of ['glm-5.4[1m]', 'gpt-5.5', 'hf:deepseek-ai/DeepSeek-V4.1-Flash-1214'])
+    assert.equal(native.cachePolicy(config, id).mode, 'automatic', id);
+  // A cache the user wrote, a Claude ID with a gateway prefix and an alias that names no family keep the profile's.
+  assert.equal(native.cachePolicy(config, 'kimi-k3.1-pro[1m]').mode, 'explicit');
+  for (const id of ['anthropic.claude-opus-5-5-v1:0', 'claude-opus-5-5@20260101', 'my-gateway-model'])
+    assert.equal(native.cachePolicy(config, id), config.cache, id);
+  // A family matches at the start or after a separator, never inside another word. The config drops the kimi model
+  // with its own cache, which would decide for every alias of `kimi-k3.1-pro`.
+  const { kimi, ...rest } = config.models;
+  const plain = { ...config, models: rest };
+  for (const id of [
+    'deepseek-flash[1m]',
+    'hf:deepseek-ai/DeepSeek-V4.1-Flash-1214',
+    'zai-org/GLM-5.3-Flash',
+    'moonshotai/Kimi-K3.1-Pro-fast',
+    'kimi-k3.1-pro',
+    'gpt-6.2-sol',
+    'MiniMax-M4',
+    'mimo-v2.6-flash',
+    'glm-5.3',
+  ])
+    assert.equal(native.cachePolicy(plain, id).mode, 'automatic', id);
+  for (const id of ['mygptlike-model', 'ultramimo']) assert.equal(native.cachePolicy(plain, id), plain.cache, id);
+  near(native.coldWriteUsd(config, 'glm', 100_000, now), 0.03);
+});
+
+test('equal non-zero input and creation count as one miss unless the cache is explicit', () => {
+  const usage = (id, input, creation) => ({
+    model: id,
+    input_tokens: input,
+    cache_read_input_tokens: 29_095,
+    cache_creation_input_tokens: creation,
+    output_tokens: 5,
+  });
+  const synthetic = usage('hf:deepseek-ai/DeepSeek-V4.1-Flash-1214', 517, 517);
+  assert.deepEqual(native.reportedUsage(MIXED, synthetic), { ...synthetic, cache_creation_input_tokens: 0 });
+  // A real write, a reply without a miss, and Claude's explicit cache stay as reported.
+  for (const same of [
+    usage('deepseek-flash', 517, 9000),
+    usage('deepseek-flash', 0, 0),
+    usage('claude-opus-5-5', 5, 5),
+  ])
+    assert.equal(native.reportedUsage(MIXED, same), same);
+  assert.equal(native.reportedUsage(MIXED, undefined), undefined);
+});
+
+// Main-conversation replies through observeResponse, so the cache states are the ones the hook records.
+const MIN = 60_000;
+function replies(config, steps, ttl) {
+  let loop = emptyLoop(config, 'claude-sonnet-5-5');
+  for (const [model, at, tokens = 320_000] of steps)
+    loop = observeResponse(config, loop, {
+      usage: {
+        model,
+        input_tokens: 0,
+        cache_read_input_tokens: tokens,
+        cache_creation_input_tokens: 0,
+        output_tokens: 10,
+      },
+      requestedModel: model,
+      effort: 'medium',
+      stopReason: 'end_turn',
+      now: at,
+      ttl,
+    });
+  return loop;
+}
+const warmAt = (config, loop, model, at) =>
+  native.cacheState(
+    loop.models[native.cacheKey(config, model, 'medium')],
+    at,
+    native.cachePolicy(config, model),
+    loop.requests,
+  );
+
+test('a subscription session keeps a model warm for its hour, one request away', () => {
+  const loop = replies(
+    DEFAULTS,
+    [
+      ['claude-sonnet-5-5', now],
+      ['claude-opus-5-5', now + 7 * MIN],
+    ],
+    '1h',
+  );
+  assert.equal(warmAt(DEFAULTS, loop, 'claude-sonnet-5-5', now + 8 * MIN), 'fresh');
+  // The five-minute session of an API key does not.
+  const api = replies(DEFAULTS, [['claude-sonnet-5-5', now]], '5m');
+  assert.equal(warmAt(DEFAULTS, api, 'claude-sonnet-5-5', now + 8 * MIN), 'unknown');
+});
+
+test('an explicit cache is lost after more than six requests on other models, within its lifetime', () => {
+  const away = (count) =>
+    replies(
+      DEFAULTS,
+      [
+        ['claude-sonnet-5-5', now],
+        ...Array.from({ length: count }, (_, i) => ['claude-opus-5-5', now + (i + 1) * 15_000]),
+      ],
+      '1h',
+    );
+  assert.equal(warmAt(DEFAULTS, away(6), 'claude-sonnet-5-5', now + 4 * MIN), 'fresh');
+  assert.equal(warmAt(DEFAULTS, away(15), 'claude-sonnet-5-5', now + 4 * MIN), 'unknown');
+});
+
+test('an automatic cache is priced the same after fifteen requests away', () => {
+  const config = loadConfig({
+    userFile: {
+      models: {
+        flash: { ...tiny, id: 'deepseek-v4-flash', cache: { mode: 'automatic', writeMultiplier: {}, ttlMs: {} } },
+      },
+      routes: { micro: { model: 'flash' } },
+    },
+  });
+  const route = resolveRoute(config, 'micro');
+  const state = { prefixTokens: 100_000, lastAt: now, requests: 1, ttl: '1h' };
+  const bounds = (requests) =>
+    native.inputBounds(
+      config,
+      route,
+      120_000,
+      { models: { [native.routeCacheKey(config, route, null)]: state }, effort: null, requests },
+      now + MIN,
+    );
+  assert.deepEqual(bounds(16), bounds(2));
 });

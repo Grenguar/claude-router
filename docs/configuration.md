@@ -230,7 +230,8 @@ The numbers show the shape. They are not ratings.
 | `effortScope` | `auto` | `unknown` | Whether efforts share one cache |
 | `writeMultiplier` | `5m`: 1.25, `1h`: 2 | `{}` | Cache write price, times `input` |
 | `ttlMs` | `5m`: 300000, `1h`: 3600000 | `{}` | Cache lifetime |
-| `warmMarginMs` | 30000 | 0 | Safety margin before the 5-minute lifetime ends |
+| `warmMarginMs` | 30000 | 0 | Safety margin before the cache lifetime ends |
+| `lookbackRequests` | 6 | 6 | An `explicit` cache counts as lost after more requests than this on other models; Claude finds an old entry only within about 20 blocks |
 
 | `mode` | Estimate | Use it for |
 | --- | --- | --- |
@@ -259,7 +260,9 @@ A profile can mix providers, as behind one proxy. Give a model its own `cache` w
 { "models": { "deepseek": { "cache": { "mode": "automatic" } } } }
 ```
 
-Set this on every model that is not Claude in a profile with Claude's `explicit` cache. Without it, Router adds Claude's write premium to that model and overestimates a switch to it.
+In a profile with Claude's `explicit` cache, a model with no `cache` of its own is priced as `automatic` when its ID names DeepSeek, GLM, Kimi, GPT, MiniMax, MiMo, Qwen, Gemini, Grok, Llama or Mistral. Set `cache` yourself to change that, for example Kimi's one-hour cache. An ID that names Claude, with a Bedrock or Vertex prefix too, or a custom ID that names none of these keeps the profile's cache, so set `cache` on such a model if its provider works differently.
+
+Where the cache is not `explicit`, a reply whose `input_tokens` and `cache_creation_input_tokens` are equal and not zero counts as one miss. Synthetic reports its missed input twice this way. Anthropic reports a real write as separate tokens, so an `explicit` cache keeps both counters.
 
 Two aliases of one model ID share a cache, so the first alias with a `cache` sets it for both.
 

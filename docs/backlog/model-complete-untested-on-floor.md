@@ -18,8 +18,15 @@ floor:
 - `types/claude-code.d.ts:3704`: `$.model.classify` returns one label, not the structured advice Router needs, so test
   `complete` first.
 
+What the 2026-12-16 fork spike (`experiments/fork-effort-check/README.md`) found on 2.1.348: the test kit's `$` has no `model`
+noun, so a test cannot call `$.model.complete` or `$.model.fork`; only a plugin hook can. A test then stubs the call with
+`on('model.complete', () => ({ value: { isAnswered: true, text, model, usage } }))`: nothing is sent or billed, and an unstubbed call fails
+with `no implementation for model.complete`. The stub stands for the engine, so such a test checks how Router handles a result, not what
+`complete` does on the floor build. Router has no caller yet, so the test needs the product code first (the probe mod's
+`mod/test/fork.test.ts` shows the shape). What the floor build does can only be seen by running that test on exactly `MIN_CLAUDE_CODE`,
+or a real `claude -p` against the loopback fake API (`capture.mjs`).
+
 Add a `test/*.test.ts` engine test for a plain call, `timeoutMs` and an abort. CI runs `npm run test:plugin` on exactly
-`MIN_CLAUDE_CODE`, so a green run there settles it; a local pass on a newer `claude` does not. Check first whether the
-engine test can stub the model, so that no call is billed.
+`MIN_CLAUDE_CODE`, so a green run there settles it; a local pass on a newer `claude` does not. The engine test can stub the model, so no call is billed.
 
 Blocks `session-credential-classifier`.
