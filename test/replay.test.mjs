@@ -73,6 +73,11 @@ async function checkpointTrace(engineCounts) {
   return { record: traceOf(h), requests: h.requests };
 }
 
+test('a trace keeps the return rule its session ran with', async () => {
+  const record = await capture();
+  assert.equal(record.events[0].configured.policy.returnRule, 'shadow');
+});
+
 test('replay checkpoint decisions use normalized history when engine counts are inflated', async () => {
   const { record, requests } = await checkpointTrace([100, 103, 104]);
   const table = replayTable(record);

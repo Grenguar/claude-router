@@ -560,3 +560,64 @@ test('a prompt that shrank a little and fully read its cache is a hit, not a mis
   });
   assert.deepEqual(missed.models.k.gap[0], [0, 1]);
 });
+
+// The return rule: a model with a lookback limit loses its cache after six requests elsewhere, so leaving it costs the
+// late rewrite that a late return would pay, and a return on the last warm requests saves it.
+const RULE = loadConfig({ userFile: { policy: { returnRule: 'apply' } } });
+const SONNET = { model: 'sonnet', effort: 'xhigh' };
+const OPUS_X = { model: 'opus', effort: 'xhigh' };
+const sonnetAt = (requests) => ({
+  effort: 'xhigh',
+  requests,
+  lastRequest: { tokens: 100_000, outputTokens: 1000 },
+  models: { 'claude-sonnet-5-5': { prefixTokens: 100_000, lastAt: now, requests: 10, ttl: '1h' } },
+});
+
+test('leaving a warm explicit cache costs the expected late rewrite, only when the rule applies', () => {
+  const write = ((2 * 2 - 0.1) * 100_000) / 1e6;
+  near(
+    native.returnAdjustmentUsd(RULE, OPUS_X, SONNET, sonnetAt(10), now),
+    native.RETURN_CHANCE * native.LATE_RETURN_SHARE * write,
+  );
+  for (const returnRule of ['off', 'shadow'])
+    assert.equal(
+      native.returnAdjustmentUsd(
+        loadConfig({ userFile: { policy: { returnRule } } }),
+        OPUS_X,
+        SONNET,
+        sonnetAt(10),
+        now,
+      ),
+      0,
+    );
+  // The same model at another effort shares its cache: nothing is left.
+  assert.equal(native.returnAdjustmentUsd(RULE, { model: 'sonnet', effort: 'high' }, SONNET, sonnetAt(10), now), 0);
+});
+
+test('a return on the last two warm requests is credited the write it saves, and a later one is not', () => {
+  const credit = (requests) => native.returnAdjustmentUsd(RULE, SONNET, OPUS_X, sonnetAt(requests), now);
+  assert.ok(credit(15) < 0, 'five requests away: the last but one warm request');
+  assert.ok(credit(16) < 0, 'six requests away: the last warm request');
+  near(credit(15), -native.RETURN_CHANCE * native.LATE_RETURN_SHARE * (((2 * 2 - 0.1) * 100_000) / 1e6));
+  assert.equal(credit(14), 0, 'four away: the return is cheap anyway');
+  assert.equal(credit(17), 0, 'seven away: the cache is lost, nothing to save');
+});
+
+test('a cache without a lookback limit has no return cost', () => {
+  const config = loadConfig({
+    userFile: {
+      policy: { returnRule: 'apply' },
+      models: {
+        flash: { ...tiny, id: 'deepseek-v4-flash', cache: { mode: 'automatic', writeMultiplier: {}, ttlMs: {} } },
+      },
+      routes: { micro: { model: 'flash' } },
+    },
+  });
+  const flash = { model: 'flash', effort: null };
+  const f = {
+    requests: 3,
+    lastRequest: { tokens: 100_000, outputTokens: 1000 },
+    models: { 'deepseek-v4-flash': { prefixTokens: 100_000, lastAt: now, requests: 3 } },
+  };
+  assert.equal(native.returnAdjustmentUsd(config, OPUS_X, flash, f, now), 0);
+});
