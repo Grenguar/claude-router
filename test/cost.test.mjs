@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { lateralMove } from '../lib/activity.mjs';
-import { emptyLearned, learnReply } from '../lib/cache-model.mjs';
+import { aliveMs, emptyLearned, hitChance, learnReply, readLearned } from '../lib/cache-model.mjs';
 import { DEFAULTS, loadConfig, resolveRoute } from '../lib/config.mjs';
 import * as native from '../lib/cost.mjs';
 import { cashGate, decide, initialState } from '../lib/policy.mjs';
@@ -330,6 +330,64 @@ test('the cold-write cap uses the write price of the model’s own cache', () =>
   assert.equal(cashGate(capped, FLASH, at(200_000), now, native).blocked, true);
 });
 
+test('a non-Claude model with no cache of its own is priced as automatic in a profile with Claude’s explicit cache', () => {
+  const config = loadConfig({
+    userFile: {
+      models: {
+        mine: { ...MIXED.models.flash, id: 'my-gateway-model', cache: undefined },
+        glm: { ...MIXED.models.flash, id: 'glm-5.4[1m]', cache: undefined },
+        gpt: { ...MIXED.models.flash, id: 'gpt-5.5', cache: undefined },
+        kimi: { ...MIXED.models.flash, id: 'kimi-k3.1-pro[1m]', cache: { mode: 'explicit' } },
+      },
+    },
+  });
+  assert.equal(config.cache.mode, 'explicit');
+  for (const id of ['glm-5.4[1m]', 'gpt-5.5', 'hf:deepseek-ai/DeepSeek-V4.1-Flash-1214'])
+    assert.equal(native.cachePolicy(config, id).mode, 'automatic', id);
+  // A cache the user wrote, a Claude ID with a gateway prefix and an alias that names no family keep the profile's.
+  assert.equal(native.cachePolicy(config, 'kimi-k3.1-pro[1m]').mode, 'explicit');
+  for (const id of ['anthropic.claude-opus-5-5-v1:0', 'claude-opus-5-5@20260101', 'my-gateway-model'])
+    assert.equal(native.cachePolicy(config, id), config.cache, id);
+  // A family matches at the start or after a separator, never inside another word. The config drops the kimi model
+  // with its own cache, which would decide for every alias of `kimi-k3.1-pro`.
+  const { kimi, ...rest } = config.models;
+  const plain = { ...config, models: rest };
+  for (const id of [
+    'deepseek-flash[1m]',
+    'hf:deepseek-ai/DeepSeek-V4.1-Flash-1214',
+    'zai-org/GLM-5.3-Flash',
+    'moonshotai/Kimi-K3.1-Pro-fast',
+    'kimi-k3.1-pro',
+    'gpt-6.2-sol',
+    'MiniMax-M4',
+    'mimo-v2.6-flash',
+    'glm-5.3',
+  ])
+    assert.equal(native.cachePolicy(plain, id).mode, 'automatic', id);
+  for (const id of ['mygptlike-model', 'ultramimo']) assert.equal(native.cachePolicy(plain, id), plain.cache, id);
+  near(native.coldWriteUsd(config, 'glm', 100_000, now), 0.03);
+});
+
+test('equal non-zero input and creation count as one miss unless the cache is explicit', () => {
+  const usage = (id, input, creation) => ({
+    model: id,
+    input_tokens: input,
+    cache_read_input_tokens: 29_095,
+    cache_creation_input_tokens: creation,
+    output_tokens: 5,
+  });
+  const synthetic = usage('hf:deepseek-ai/DeepSeek-V4.1-Flash-1214', 517, 517);
+  assert.deepEqual(native.reportedUsage(MIXED, synthetic), { ...synthetic, cache_creation_input_tokens: 0 });
+  // A real write, a reply without a miss, and Claude's explicit cache stay as reported.
+  for (const same of [
+    usage('deepseek-flash', 517, 9000),
+    usage('deepseek-flash', 0, 0),
+    usage('claude-opus-5-5', 5, 5),
+  ])
+    assert.equal(native.reportedUsage(MIXED, same), same);
+  assert.equal(native.reportedUsage(MIXED, undefined), undefined);
+});
+
 // Main-conversation replies through observeResponse, so the cache states are the ones the hook records.
 const MIN = 60_000;
 function replies(config, steps, ttl) {
@@ -448,7 +506,7 @@ const autoWarm = (config, { loop, learned }, id, at) =>
     at,
     native.cachePolicy(config, id),
     loop.requests,
-    native.learnedFor({ learned }, native.cacheKey(config, id, null)),
+    native.learnedFor({ learned }, id),
   );
 
 test('a DeepSeek cache is still warm after two hours', () => {
@@ -645,4 +703,44 @@ test('an activity move in shadow runs as without the rule and records what apply
   assert.deepEqual(shadow.estimate.returnRule, { move: false, reason: 'activity-pending' });
   assert.equal(ask('off', mass).estimate.returnRule, undefined);
   assert.equal(ask('shadow', 1).estimate.returnRule, undefined, 'both ways agree: nothing to record');
+});
+
+test('what was learned belongs to the model id: any effort and the [1m] suffix share it', () => {
+  const reply = { previous: { prefixTokens: 10, lastAt: 0, requests: 0 }, now: 1, requests: 1, lifetimeMs: 1e9 };
+  const learned = learnReply(emptyLearned(), 'vendor-model[1m]', { ...reply, usage: { cache_read_input_tokens: 10 } });
+  assert.deepEqual(Object.keys(learned.models), ['vendor-model']);
+  assert.ok(native.learnedFor({ learned }, 'vendor-model'));
+  assert.ok(native.learnedFor({ learned }, 'vendor-model[1m]'));
+});
+
+test('an earlier record keyed by id@effort is dropped when read back', () => {
+  const counts = [
+    [1, 0],
+    [0, 0],
+    [0, 0],
+    [0, 0],
+    [0, 0],
+  ];
+  const read = readLearned({
+    models: {
+      'vendor-model@medium': { at: 1, gap: counts, away: counts.slice(0, 4) },
+      'vendor-model': { at: 1, gap: counts, away: counts.slice(0, 4) },
+    },
+  });
+  assert.deepEqual(Object.keys(read.models), ['vendor-model']);
+});
+
+test('a miss on a return counts only while the cache should still be alive, margin included', () => {
+  const cache = { lifetimeMs: 10 * MIN, warmMarginMs: 2 * MIN };
+  const previous = { prefixTokens: 10, lastAt: 0, requests: 0 };
+  const turn = (at) => ({
+    previous,
+    now: at,
+    requests: 3,
+    lifetimeMs: aliveMs(cache),
+    usage: { cache_read_input_tokens: 0 },
+  });
+  assert.equal(learnReply(emptyLearned(), 'k', turn(9 * MIN)).models.k, undefined);
+  assert.ok(learnReply(emptyLearned(), 'k', turn(7 * MIN)).models.k);
+  assert.equal(hitChance({ ...cache, lookbackRequests: null }, undefined, previous, 9 * MIN, 0) < 0.5, true);
 });

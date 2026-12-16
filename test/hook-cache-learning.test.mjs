@@ -43,7 +43,7 @@ test('replies of an automatic cache are learned and stored once, when the turn c
   h.messages(async () => [user('Next.'), assistant('done')]);
   await h.event('turn.complete', { turnId: 'learn' });
   const stored = store.get('cache:learned:v1');
-  // A cache without a shared-effort setting is kept per effort, as the loop keeps it.
-  assert.deepEqual(Object.keys(stored.models), [`${MODEL}@medium`]);
-  assert.deepEqual(stored.models[`${MODEL}@medium`].gap[0], [1, 0]);
+  // The host's cache does not depend on effort: the record is keyed by the model id alone.
+  assert.deepEqual(Object.keys(stored.models), [MODEL]);
+  assert.deepEqual(stored.models[MODEL].gap[0], [1, 0]);
 });

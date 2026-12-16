@@ -255,7 +255,7 @@ With the Claude defaults, Router treats a cache as warm for 270 seconds after it
 { "cache": { "effortScope": "shared" } }
 ```
 
-Router learns each `automatic` cache from the replies. For every model it keeps a small, fading count of the replies that read at least 80% of the previous prompt, by time since the model's last reply and by number of requests on other models in between. These counts, not only `lifetimeMs`, say how likely the next reply is to read the cache, so a host whose cache is shorter or longer than your setting shows within about twenty replies. A model with no counts follows its settings. The counts are one record of at most 24 models in `$.store` (`cache:learned:v1`), shared by all sessions and kept when you delete history. Built-in defaults come from measured sessions: DeepSeek's own API 24 hours, Kimi's own API 5 minutes, other built-in providers 1 hour. For a host behind a proxy, set `lifetimeMs` on the model; GLM-5.3-Flash on Valar lasted about 5 minutes, DeepSeek V4.1 Flash, Kimi K3.1 Pro fast and GLM-5.3-fast about an hour.
+Router learns each `automatic` cache from the replies. For every model it keeps a small, fading count of the replies that read at least 80% of the previous prompt, by time since the model's last reply and by number of requests on other models in between. These counts, not only `lifetimeMs`, say how likely the next reply is to read the cache, so a host whose cache is shorter or longer than your setting shows within about twenty replies. A model with no counts follows its settings. The counts belong to the model id, not to an effort: a host's cache does not depend on how hard the model thinks. They are one record of at most 24 models in `$.store` (`cache:learned:v1`), shared by all sessions and kept when you delete history, because they describe the host and not your usage. Built-in defaults come from measured sessions: DeepSeek's own API 24 hours, Kimi's own API 5 minutes, any other host 1 hour, which most measured hosts keep. For a host behind a proxy, set `lifetimeMs` on the model; GLM-5.3-Flash on Valar lasted about 5 minutes, DeepSeek V4.1 Flash, Kimi K3.1 Pro fast and GLM-5.3-fast about an hour. When claude-proxy v0.7.0 or later marks the old boundary on a return (its return mark, main chain only), set `cache.lookbackRequests: null` for the Claude models in that profile, because returns then find the old entry.
 
 A profile can mix providers, as behind one proxy. Give a model its own `cache` where its provider works differently from the rest. It takes the same keys, and a key you leave out keeps the profile's value:
 
@@ -263,7 +263,9 @@ A profile can mix providers, as behind one proxy. Give a model its own `cache` w
 { "models": { "deepseek": { "cache": { "mode": "automatic" } } } }
 ```
 
-Set this on every model that is not Claude in a profile with Claude's `explicit` cache. Without it, Router adds Claude's write premium to that model and overestimates a switch to it.
+In a profile with Claude's `explicit` cache, a model with no `cache` of its own is priced as `automatic` when its ID names DeepSeek, GLM, Kimi, GPT, MiniMax, MiMo, Qwen, Gemini, Grok, Llama or Mistral. Set `cache` yourself to change that, for example Kimi's one-hour cache. An ID that names Claude, with a Bedrock or Vertex prefix too, or a custom ID that names none of these keeps the profile's cache, so set `cache` on such a model if its provider works differently.
+
+Where the cache is not `explicit`, a reply whose `input_tokens` and `cache_creation_input_tokens` are equal and not zero counts as one miss. Synthetic reports its missed input twice this way. Anthropic reports a real write as separate tokens, so an `explicit` cache keeps both counters.
 
 Two aliases of one model ID share a cache, so the first alias with a `cache` sets it for both.
 
