@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Router no longer treats a Claude cache as warm for five minutes in every session. On a Claude subscription the main conversation's cache lasts an hour, so a model you left eight minutes ago still counts as warm. After more than six requests on other models Router counts the cache as lost, because Claude no longer finds it, even within its lifetime. Models with an automatic cache, such as DeepSeek, are not limited this way.
+
 ## 1.41.0 (2026-12-15)
 
 - Closing the `/model` picker or declining its switch, also `/model opus` on an older Opus, no longer turns routing off, and no longer counts as your move in **Cheaper → back up**. Picking the model you already run in the picker leaves routing on too; `/model <name>` with that model, or `/router off`, turns it off.

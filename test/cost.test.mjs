@@ -3,6 +3,7 @@ import test from 'node:test';
 import { DEFAULTS, loadConfig, resolveRoute } from '../lib/config.mjs';
 import * as native from '../lib/cost.mjs';
 import { cashGate, decide, initialState } from '../lib/policy.mjs';
+import { emptyLoop, observeResponse } from '../lib/route.mjs';
 import { advice as adviceOf } from './helpers.mjs';
 
 const now = 1_000_000;
@@ -325,4 +326,84 @@ test('the cold-write cap uses the write price of the model’s own cache', () =>
   // $0.03 as a miss passes the cap; the profile's one-hour write would price it at $0.06.
   assert.equal(cashGate(capped, FLASH, at(100_000), now, native).blocked, false);
   assert.equal(cashGate(capped, FLASH, at(200_000), now, native).blocked, true);
+});
+
+// Main-conversation replies through observeResponse, so the cache states are the ones the hook records.
+const MIN = 60_000;
+function replies(config, steps, ttl) {
+  let loop = emptyLoop(config, 'claude-sonnet-5-5');
+  for (const [model, at, tokens = 320_000] of steps)
+    loop = observeResponse(config, loop, {
+      usage: {
+        model,
+        input_tokens: 0,
+        cache_read_input_tokens: tokens,
+        cache_creation_input_tokens: 0,
+        output_tokens: 10,
+      },
+      requestedModel: model,
+      effort: 'medium',
+      stopReason: 'end_turn',
+      now: at,
+      ttl,
+    });
+  return loop;
+}
+const warmAt = (config, loop, model, at) =>
+  native.cacheState(
+    loop.models[native.cacheKey(config, model, 'medium')],
+    at,
+    native.cachePolicy(config, model),
+    loop.requests,
+  );
+
+test('a subscription session keeps a model warm for its hour, one request away', () => {
+  const loop = replies(
+    DEFAULTS,
+    [
+      ['claude-sonnet-5-5', now],
+      ['claude-opus-5-5', now + 7 * MIN],
+    ],
+    '1h',
+  );
+  assert.equal(warmAt(DEFAULTS, loop, 'claude-sonnet-5-5', now + 8 * MIN), 'fresh');
+  // The five-minute session of an API key does not.
+  const api = replies(DEFAULTS, [['claude-sonnet-5-5', now]], '5m');
+  assert.equal(warmAt(DEFAULTS, api, 'claude-sonnet-5-5', now + 8 * MIN), 'unknown');
+});
+
+test('an explicit cache is lost after more than six requests on other models, within its lifetime', () => {
+  const away = (count) =>
+    replies(
+      DEFAULTS,
+      [
+        ['claude-sonnet-5-5', now],
+        ...Array.from({ length: count }, (_, i) => ['claude-opus-5-5', now + (i + 1) * 15_000]),
+      ],
+      '1h',
+    );
+  assert.equal(warmAt(DEFAULTS, away(6), 'claude-sonnet-5-5', now + 4 * MIN), 'fresh');
+  assert.equal(warmAt(DEFAULTS, away(15), 'claude-sonnet-5-5', now + 4 * MIN), 'unknown');
+});
+
+test('an automatic cache is priced the same after fifteen requests away', () => {
+  const config = loadConfig({
+    userFile: {
+      models: {
+        flash: { ...tiny, id: 'deepseek-v4-flash', cache: { mode: 'automatic', writeMultiplier: {}, ttlMs: {} } },
+      },
+      routes: { micro: { model: 'flash' } },
+    },
+  });
+  const route = resolveRoute(config, 'micro');
+  const state = { prefixTokens: 100_000, lastAt: now, requests: 1, ttl: '1h' };
+  const bounds = (requests) =>
+    native.inputBounds(
+      config,
+      route,
+      120_000,
+      { models: { [native.routeCacheKey(config, route, null)]: state }, effort: null, requests },
+      now + MIN,
+    );
+  assert.deepEqual(bounds(16), bounds(2));
 });
