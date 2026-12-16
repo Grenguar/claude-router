@@ -231,12 +231,13 @@ The numbers show the shape. They are not ratings.
 | `writeMultiplier` | `5m`: 1.25, `1h`: 2 | `{}` | Cache write price, times `input` |
 | `ttlMs` | `5m`: 300000, `1h`: 3600000 | `{}` | Cache lifetime |
 | `warmMarginMs` | 30000 | 0 | Safety margin before the cache lifetime ends |
-| `lookbackRequests` | 6 | 6 | An `explicit` cache counts as lost after more requests than this on other models; Claude finds an old entry only within about 20 blocks |
+| `lookbackRequests` | 6 | `null` (no limit) | A cache counts as lost after more requests than this on other models. Claude finds an old entry only within about 20 blocks; GPT-6 through claude-proxy within about 10 tool steps. A cache switched to `automatic` or `explicit` has the limit of that mode unless you set one |
+| `lifetimeMs` | 3600000 | 3600000 | How long an `automatic` cache lasts. It is a starting guess: Router corrects it from the replies it sees (below). `explicit` caches use `ttlMs` |
 
 | `mode` | Estimate | Use it for |
 | --- | --- | --- |
 | `explicit` | Write multipliers and lifetimes. Needs `5m` and `1h` in both maps | Claude |
-| `automatic` | A range from full hit to full miss, no write charge | Providers that cache on their own |
+| `automatic` | A range from full hit to full miss, no write charge. A model that replied within its `lifetimeMs` and `lookbackRequests` reads its prompt at the cache price, weighted by how often its cache hit | Providers that cache on their own |
 | `disabled` | All input at the `input` price | No cache discount |
 
 | `effortScope` | Meaning |
@@ -253,6 +254,8 @@ With the Claude defaults, Router treats a cache as warm for 270 seconds after it
 ```json
 { "cache": { "effortScope": "shared" } }
 ```
+
+Router learns each `automatic` cache from the replies. For every model it keeps a small, fading count of the replies that read at least 80% of the previous prompt, by time since the model's last reply and by number of requests on other models in between. These counts, not only `lifetimeMs`, say how likely the next reply is to read the cache, so a host whose cache is shorter or longer than your setting shows within about twenty replies. A model with no counts follows its settings. The counts belong to the model id, not to an effort: a host's cache does not depend on how hard the model thinks. They are one record of at most 24 models in `$.store` (`cache:learned:v1`), shared by all sessions and kept when you delete history, because they describe the host and not your usage. Built-in defaults come from measured sessions: DeepSeek's own API 24 hours, Kimi's own API 5 minutes, any other host 1 hour, which most measured hosts keep. For a host behind a proxy, set `lifetimeMs` on the model; GLM-5.3-Flash on Valar lasted about 5 minutes, DeepSeek V4.1 Flash, Kimi K3.1 Pro fast and GLM-5.3-fast about an hour. When claude-proxy v0.7.0 or later marks the old boundary on a return (its return mark, main chain only), set `cache.lookbackRequests: null` for the Claude models in that profile, because returns then find the old entry.
 
 A profile can mix providers, as behind one proxy. Give a model its own `cache` where its provider works differently from the rest. It takes the same keys, and a key you leave out keeps the profile's value:
 

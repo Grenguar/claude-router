@@ -78,7 +78,7 @@ test('context suffix is not another served model, but real versions remain disti
 // Wednesday 02:00 UTC: DeepSeek's peak hours, at its list prices.
 const PEAK = Date.UTC(2026, 10, 4, 2);
 
-test('automatic prefix caches use hit/miss bounds, no TTL guarantee or write premium', () => {
+test('an automatic prefix cache with nothing held uses hit/miss bounds and has no write premium', () => {
   const config = loadConfig({ provider: 'deepseek' });
   const route = resolveRoute(config, 'high');
   const spec = config.models[route.model];
@@ -95,7 +95,8 @@ test('automatic prefix caches use hit/miss bounds, no TTL guarantee or write pre
   );
   assert.equal(afterMiss.min, bounds.min);
   assert.equal(coldWriteUsd(config, route.model, 1000, PEAK), bounds.max);
-  assert.equal(cacheState({ prefixTokens: 1000, lastAt: 1000 }, 1000, config.cache), 'unknown');
+  // Never answered, or answered with no prompt held: it is not known to be warm.
+  assert.equal(cacheState({ prefixTokens: 0, lastAt: 1000 }, 1000, config.cache), 'unknown');
 });
 
 test('automatic-cache comparisons do not fabricate another route cache hit rate', () => {
