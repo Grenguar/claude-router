@@ -1996,6 +1996,7 @@ async function* passMain($, e, next, previous, version, nativeModel, reason, rou
       effort: e.effort ?? null,
       stopReason: response.stopReason,
       now: at,
+      ttl: await cacheTtlOf($),
     });
     const suspends = ['no-route-native', 'native-fallback'].includes(reason);
     // An outage turn ran a model routing did not select, so it becomes auto's incumbent too. Its later steps stay the
@@ -2709,6 +2710,7 @@ async function observeRouted($, router, { turnId, cfg, loop, loopVersion, reques
     effort: request.effort ?? null,
     stopReason: response.stopReason,
     now: at,
+    ttl: await cacheTtlOf($),
   });
   if (response.stopReason === null) observed.suspended = true;
   if (cfg.routingEngine === 'auto' && response.usage?.model && !isSameModel(request.model, response.usage.model))
@@ -4357,6 +4359,7 @@ async function continueMain($, router, cfg, prior, e, context, nativeModel, avai
             contextTokens: context.tokens,
             historyMeasured: loop.historyMeasured !== false,
             models: loop.models,
+            requests: loop.requests,
             lastRequest: loop.lastRequest,
           }),
       midTurn: true,

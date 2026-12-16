@@ -230,7 +230,8 @@ The numbers show the shape. They are not ratings.
 | `effortScope` | `auto` | `unknown` | Whether efforts share one cache |
 | `writeMultiplier` | `5m`: 1.25, `1h`: 2 | `{}` | Cache write price, times `input` |
 | `ttlMs` | `5m`: 300000, `1h`: 3600000 | `{}` | Cache lifetime |
-| `warmMarginMs` | 30000 | 0 | Safety margin before the 5-minute lifetime ends |
+| `warmMarginMs` | 30000 | 0 | Safety margin before the cache lifetime ends |
+| `lookbackRequests` | 6 | 6 | An `explicit` cache counts as lost after more requests than this on other models; Claude finds an old entry only within about 20 blocks |
 
 | `mode` | Estimate | Use it for |
 | --- | --- | --- |
