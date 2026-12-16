@@ -455,7 +455,7 @@ test('the cache writes list each cause with its cost, then each model’s read s
   assert.ok(block.includes('return after TTL 1 95.0K ≈$0.36'));
   assert.ok(block.includes('first request on a model 1 90.0K ≈$0.34'));
   assert.ok(block.includes('new context 1 4.0K ≈$0.12'));
-  assert.ok(block.some((line) => line.startsWith('≈$0.82 written · ≈$0.70 of it written again')));
+  assert.ok(block.some((line) => line.startsWith('≈$0.82 above cache reads · ≈$0.70 of it a hit would have saved')));
   assert.ok(block.some((line) => line.startsWith('Sonnet 5.5 2 ') && line.includes(' 0% ')));
   assert.ok(block.some((line) => line.startsWith('Opus 5.5 1 ') && line.endsWith('100% ≈$0.12')));
 });

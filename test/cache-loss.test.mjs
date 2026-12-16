@@ -85,8 +85,10 @@ test('the cache record prices the write by the session lifetime and names the mo
   const five = record('5m');
   const hour = record('1h');
   assert.deepEqual([five.model, five.hit, five.cause, five.tokens], [MODEL, false, 'ttl', 100_000]);
-  assert.ok(five.usd > 0);
-  near(hour.usd / five.usd, DEFAULTS.cache.writeMultiplier['1h'] / DEFAULTS.cache.writeMultiplier['5m']);
+  // What the write cost beyond a read of the same tokens: (write multiple - 1) x input here, as the read is a tenth.
+  const spec = DEFAULTS.models.sonnet;
+  near(five.usd, (100_000 * (spec.input * DEFAULTS.cache.writeMultiplier['5m'] - spec.cacheRead)) / 1e6);
+  assert.ok(hour.usd > five.usd);
   assert.equal(cacheLossOf(DEFAULTS, loop(), { usage: usage(102_000, 0), ttl: '5m', now: NOW }).cause, null);
   assert.equal(cacheLossOf(DEFAULTS, loop(), { usage: usage(102_000, 0), ttl: '5m', now: NOW }).hit, true);
 });
@@ -114,7 +116,7 @@ const entry = (at, cacheLoss, route = `${MODEL}@high`) =>
     usage: usage(1000, 10),
     cacheLoss,
   });
-const loss = (model, cause, hit, tokens, usd) => ({ model, cause, hit, tokens, usd });
+const loss = (model, cause, hit, tokens, usd, read = 0) => ({ model, cause, hit, tokens, usd, read });
 const DAY1 = new Date(2026, 9, 13, 12).getTime();
 const DAY2 = new Date(2026, 9, 14, 12).getTime();
 const RANGE = { from: null, to: null };
@@ -133,7 +135,7 @@ test('the record sums writes by cause and replies by model across days, and a su
   );
   const { cache } = summarize(record, RANGE);
   assert.deepEqual(cache.causes, { first: [1, 90_000, 0.5], growth: [1, 2_000, 0.01], ttl: [1, 100_000, 0.6] });
-  assert.deepEqual(cache.models, { [MODEL]: [4, 2, 192_000, 1.11] });
+  assert.deepEqual(cache.models, { [MODEL]: [4, 2, 192_000, 1.11, 0] });
   assert.deepEqual(summarize(record, { from: '2026-10-14', to: '2026-10-14' }).cache.causes, {
     ttl: [1, 100_000, 0.6],
   });
@@ -144,7 +146,7 @@ test('the summary lists causes costliest first and gives each model its read sha
   record = recordUsage(
     record,
     [
-      entry(DAY1, loss(MODEL, 'growth', true, 2_000, 0.01)),
+      entry(DAY1, loss(MODEL, 'growth', true, 2_000, 0.01, 98_000)),
       entry(DAY1, loss(MODEL, 'ttl', false, 100_000, 0.6)),
       entry(DAY1, loss('claude-haiku-5-5', 'first', false, 10_000, 0.05), 'claude-haiku-5-5@high'),
     ],
@@ -159,8 +161,8 @@ test('the summary lists causes costliest first and gives each model its read sha
   near(out.lostUsd, 0.65);
   const sonnet = out.models.find((one) => one.model === MODEL);
   assert.deepEqual([sonnet.replies, sonnet.hitRate], [2, 0.5]);
-  // Each fixture reply reads 1000 of 1010 + 1000 + 10 = 2020 input tokens.
-  near(sonnet.readShare, 1000 / 1020);
+  // 98k read of 98k read + 102k written, over the two replies that kept a cache record.
+  near(sonnet.readShare, 98_000 / 200_000);
   assert.deepEqual(
     out.models.map((one) => one.model),
     [MODEL, 'claude-haiku-5-5'],
@@ -170,4 +172,15 @@ test('the summary lists causes costliest first and gives each model its read sha
 test('a period without a cache record, such as one from before they were kept, reads as none', () => {
   const record = recordUsage(emptyUsage(), [entry(DAY1, null)], { now: DAY1 });
   assert.equal(cacheLossSummary(summarize(record, RANGE)), null);
+});
+
+test('a reply served by a substituted model blames its write on no cause but compaction', () => {
+  const ask = (u, requested) =>
+    cacheLossOf(DEFAULTS, loop({ ageMs: 301_000 }), { usage: u, effort: 'high', ttl: '5m', now: NOW, requested });
+  const substitute = ask(usage(0, 100_000), 'claude-opus-5-5');
+  assert.equal(substitute.cause, null);
+  assert.equal(substitute.model, MODEL);
+  assert.ok(substitute.usd > 0);
+  assert.equal(ask(usage(0, 100_000), MODEL).cause, 'ttl');
+  assert.equal(ask(usage(0, 30_000), 'claude-opus-5-5').cause, 'compaction');
 });

@@ -76,14 +76,14 @@ export const STORE = mergeUsage([SESSION, OTHER]);
 // A session whose replies kept cache records: two Sonnet replies (a first write, then a return after the TTL) and an
 // Opus reply that read its cache.
 export const CACHE_SESSION = (() => {
-  const loss = (model, cause, hit, tokens, usd) => ({ model, cause, hit, tokens, usd });
+  const loss = (model, cause, hit, tokens, usd, read = 0) => ({ model, cause, hit, tokens, usd, read });
   const when = at(2026, 10, 13, 10);
   return recordUsage(
     emptyUsage(),
     [
       reply(when, 'code', loss('claude-sonnet-5-5', 'first', false, 90_000, 0.34)),
       reply(when, 'code', loss('claude-sonnet-5-5', 'ttl', false, 95_000, 0.36)),
-      reply(when, 'hard', loss('claude-opus-5-5', 'growth', true, 4_000, 0.12)),
+      reply(when, 'hard', loss('claude-opus-5-5', 'growth', true, 4_000, 0.12, 36_000)),
     ],
     { now: when },
   );

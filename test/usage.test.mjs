@@ -403,7 +403,8 @@ test('a day from before cache sums were kept reads with none, and a day with bad
   assert.deepEqual(readUsage({ ...good, days: { '2026-10-13': before } }), good);
   for (const bad of [
     { causes: { ttl: [1, 2] }, models: {} },
-    { causes: {}, models: { m: [1, 2, 3, -1] } },
+    { causes: {}, models: { m: [1, 2, 3, -1, 0] } },
+    { causes: {}, models: { m: [1, 2, 3, 4] } },
     { causes: [], models: {} },
   ])
     assert.deepEqual(
@@ -414,8 +415,8 @@ test('a day from before cache sums were kept reads with none, and a day with bad
 });
 
 test('cache sums of records add up day by day, and a model or cause named after an Object method is its own entry', () => {
-  const loss = { model: 'constructor', cause: 'ttl', hit: true, tokens: 10, usd: 0.5 };
+  const loss = { model: 'constructor', cause: 'ttl', hit: true, tokens: 10, read: 5, usd: 0.5 };
   const one = turnOf(emptyUsage(), [{ ...entry(NOW), cacheLoss: loss }], NOW);
   const merged = summarize(mergeUsage([one, one]), { from: null, to: null });
-  assert.deepEqual(merged.cache, { causes: { ttl: [2, 20, 1] }, models: { constructor: [2, 2, 20, 1] } });
+  assert.deepEqual(merged.cache, { causes: { ttl: [2, 20, 1] }, models: { constructor: [2, 2, 20, 1, 10] } });
 });

@@ -117,12 +117,14 @@ test('a routed reply that wrote to the cache is kept by cause and model, priced 
   await turn(h, 't1', 'claude-haiku-5-5');
   await turn(h, 't2', 'claude-haiku-5-5');
   const { cache } = totalOf(h.preferences.get(`${USAGE}s1`));
-  const write = (0.1 * 200 * 2) / 1e6;
+  // What the write cost beyond a read of the same 200 tokens.
+  const write = ((0.1 * 2 - DEFAULTS.models.haiku.cacheRead) * 200) / 1e6;
   // The model's first reply wrote 200 tokens; the second read 800 of the 1000 it had cached, less than a live cache reads.
   assert.deepEqual(Object.keys(cache.causes).sort(), ['first', 'unexplained']);
   assert.deepEqual(cache.causes.first.slice(0, 2), [1, 200]);
   assert.ok(Math.abs(cache.causes.first[2] - write) < 1e-9);
   assert.deepEqual(cache.models['claude-haiku-5-5'].slice(0, 3), [2, 2, 400]);
+  assert.equal(cache.models['claude-haiku-5-5'][4], 800);
 });
 
 test('after a /model change the session stays against the model each reply ran against, and What if prices every model', async () => {

@@ -191,7 +191,7 @@ Box flexDirection="column"
     Text color="suggestion" weight="semibold"
       "CACHE WRITES"
     Text dimColor=true
-      " · written to the prompt cache, at list price · only new context is normal"
+      " · cost of each write beyond a cache read of the same tokens · only new context is normal"
   Text dimColor=true
     "                               replies   tokens     cost"
   Box
@@ -231,7 +231,7 @@ Box flexDirection="column"
     Text dimColor=true
       "   ≈$0.12"
   Text dimColor=true
-    "  ≈$0.82 written · ≈$0.70 of it written again"
+    "  ≈$0.82 above cache reads · ≈$0.70 of it a hit would have saved"
   Text
     " "
   Text dimColor=true
@@ -243,7 +243,7 @@ Box flexDirection="column"
       Text
         "Sonnet 5.5"
     Text
-      "       2      73%       0%   ≈$0.70"
+      "       2       0%       0%   ≈$0.70"
   Box
     Text
       "    "
@@ -251,9 +251,9 @@ Box flexDirection="column"
       Text
         "Opus 5.5"
     Text
-      "       1      73%     100%   ≈$0.12"
+      "       1      90%     100%   ≈$0.12"
   Text dimColor=true
-    "  read = cache reads of input · hit = replies that read the cache"
+    "  read = cache reads of read + written tokens · hit = replies that read the cache"
   Text
     " "
   Box

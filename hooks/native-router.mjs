@@ -2777,7 +2777,13 @@ async function observeRouted($, router, { turnId, cfg, loop, loopVersion, reques
       at,
       // Judged by the loop as it was before this reply (`loop`), which still holds the model's last cache state.
       cacheLoss: compared?.ttl
-        ? cacheLossOf(cfg, loop, { usage: response.usage, effort: request.effort ?? null, ttl: compared.ttl, now: at })
+        ? cacheLossOf(cfg, loop, {
+            usage: response.usage,
+            effort: request.effort ?? null,
+            ttl: compared.ttl,
+            now: at,
+            requested: request.model,
+          })
         : null,
     });
 }

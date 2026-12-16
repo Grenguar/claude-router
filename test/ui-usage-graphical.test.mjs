@@ -185,7 +185,7 @@ for (const surface of SURFACES) {
         words.some((word) => word === text || word === text.toLowerCase()),
         `${text} in ${words.join('|')}`,
       );
-    assert.ok(words.includes('≈$0.82 written · ≈$0.70 of it written again'), words.join('|'));
+    assert.ok(words.includes('≈$0.82 above cache reads · ≈$0.70 of it a hit would have saved'), words.join('|'));
   });
 
   test(`${surface}: the cards in order, Delete history on its own row after them`, () => {
