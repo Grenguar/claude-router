@@ -345,6 +345,23 @@ test('a non-Claude model with no cache of its own is priced as automatic in a pr
   assert.equal(native.cachePolicy(config, 'kimi-k3.1-pro[1m]').mode, 'explicit');
   for (const id of ['anthropic.claude-opus-5-5-v1:0', 'claude-opus-5-5@20260101', 'my-gateway-model'])
     assert.equal(native.cachePolicy(config, id), config.cache, id);
+  // A family matches at the start or after a separator, never inside another word. The config drops the kimi model
+  // with its own cache, which would decide for every alias of `kimi-k3.1-pro`.
+  const { kimi, ...rest } = config.models;
+  const plain = { ...config, models: rest };
+  for (const id of [
+    'deepseek-flash[1m]',
+    'hf:deepseek-ai/DeepSeek-V4.1-Flash-1214',
+    'zai-org/GLM-5.3-Flash',
+    'moonshotai/Kimi-K3.1-Pro-fast',
+    'kimi-k3.1-pro',
+    'gpt-6.2-sol',
+    'MiniMax-M4',
+    'mimo-v2.6-flash',
+    'glm-5.3',
+  ])
+    assert.equal(native.cachePolicy(plain, id).mode, 'automatic', id);
+  for (const id of ['mygptlike-model', 'ultramimo']) assert.equal(native.cachePolicy(plain, id), plain.cache, id);
   near(native.coldWriteUsd(config, 'glm', 100_000, now), 0.03);
 });
 
