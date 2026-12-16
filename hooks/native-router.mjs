@@ -40,6 +40,7 @@ import {
   TIERS,
   tuningOf,
 } from '../lib/config.mjs';
+import { reportedUsage } from '../lib/cost.mjs';
 import { billingOf, planLimits, planPressure } from '../lib/costs.mjs';
 import {
   addTurnRow,
@@ -3413,7 +3414,7 @@ async function* stepAgent($, router, e, next) {
   if (typeof e.model === 'string') router.agentRequests.set(e.agentId, e.model);
   const sentAt = Date.now();
   const sentHolds = router.accountHolds?.value;
-  const response = yield* next(e);
+  const response = reportedResponse(router.config, yield* next(e));
   if (response?.usage)
     await endAnsweredHold($, router, router.config, e.model, response.usage, { at: sentAt, holds: sentHolds });
   if (router.agents.has(e.agentId) && response?.usage) {
@@ -3977,6 +3978,12 @@ async function* untilAnswered(stream, withheld) {
   }
 }
 
+// The reply with its usage corrected for a provider that repeats a miss as a write (reportedUsage).
+function reportedResponse(config, response) {
+  const usage = reportedUsage(config, response?.usage);
+  return usage === response?.usage ? response : { ...response, usage };
+}
+
 // A main request on its way to the API. A reply ends a hold on the account of its model; a request to an account whose
 // probe is due is that probe, and one that gets no reply (a failed request resolves empty) waits longer for the next.
 // With `withheld`, the failed request's engine items wait there for the caller (untilAnswered).
@@ -3986,7 +3993,10 @@ async function* sendMain($, router, request, next, cfg, withheld = null) {
   // Taken now: opening the pane before the reply drops the turn's reading (readHolds).
   const sentHolds = router.accountHolds?.value;
   const probe = dueProbeOf(router, cfg, request.model, sentAt);
-  const response = withheld ? yield* untilAnswered(next(request), withheld) : yield* next(request);
+  const response = reportedResponse(
+    cfg,
+    withheld ? yield* untilAnswered(next(request), withheld) : yield* next(request),
+  );
   if (response?.usage)
     await endAnsweredHold($, router, cfg, request.model, response.usage, { at: sentAt, holds: sentHolds });
   else if (probe && response?.stopReason === null && !next.signal.aborted)

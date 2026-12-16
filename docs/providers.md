@@ -115,6 +115,7 @@ A fixed `CLAUDE_CODE_EFFORT_LEVEL` overrides the router's efforts. Remove it to 
 The non-Anthropic profiles price input as a range from full cache hit to full miss. Two providers need care:
 
 - [DeepSeek](https://api-docs.deepseek.com/guides/kv_cache) caches on its own and ignores explicit cache controls.
+- [Synthetic](https://synthetic.new) repeats a reply's missed input in its cache-write counter (`api.synthetic.new/anthropic` does, and claude-proxy passes it on unchanged). Router counts that miss once ([Cache behavior](configuration.md#cache-behavior)).
 - Kimi's default cache writes cost the normal input price. A client that selects one-hour caching pays twice that price. To include it in estimates, use `cache.mode: "explicit"` with your own multipliers and lifetimes ([Cache behavior](configuration.md#cache-behavior)).
 
 ### Kimi history
