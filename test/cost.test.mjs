@@ -542,3 +542,21 @@ test('what was learned is bounded: old counts fade and the record keeps the newe
     );
   assert.ok(entry.models.k.gap[0][1] < 21, 'counts decay to a bound');
 });
+
+test('a prompt that shrank a little and fully read its cache is a hit, not a miss', () => {
+  const previous = { prefixTokens: 100_000, lastAt: 0, requests: 1 };
+  const reply = { previous, now: 1000, requests: 2, lifetimeMs: 1e9 };
+  // Tool results were trimmed: the prompt is 15% smaller and the reply read all of it.
+  const shrunk = learnReply(emptyLearned(), 'k', {
+    ...reply,
+    usage: { cache_read_input_tokens: 85_000 },
+    tokens: 85_000,
+  });
+  assert.deepEqual(shrunk.models.k.gap[0], [1, 0]);
+  const missed = learnReply(emptyLearned(), 'k', {
+    ...reply,
+    usage: { cache_read_input_tokens: 50_000 },
+    tokens: 100_000,
+  });
+  assert.deepEqual(missed.models.k.gap[0], [0, 1]);
+});
