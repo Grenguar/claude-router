@@ -246,7 +246,7 @@ The numbers show the shape. They are not ratings.
 | `separate` | Each effort has its own cache |
 | `unknown` | Router tracks efforts apart and does not claim the provider splits them |
 
-With `auto`, every effort has its own cache on Amazon Bedrock, Google Cloud and Microsoft Foundry. The same applies with a custom `ANTHROPIC_BASE_URL` or `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`. Router cannot detect a HIPAA configuration.
+With `auto`, every effort has its own cache on Amazon Bedrock, Google Cloud and Microsoft Foundry. The same applies with `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`. A custom `ANTHROPIC_BASE_URL` does not change it. Router cannot detect a HIPAA configuration.
 
 With the Claude defaults, Router treats a cache as warm for 270 seconds after its last use. Later, it counts as unknown. Set `shared` only if the provider documents it:
 

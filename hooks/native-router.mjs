@@ -229,6 +229,7 @@ import {
   routeSnapshot,
   switchView,
 } from '../lib/view.mjs';
+import { holdWireEffort, wireEffortSupported, wireHoldOf } from '../lib/wire-effort.mjs';
 
 // The engine follows $ only into functions declared in this file, never across an import: every helper that takes $
 // lives here, and the pure parts live in lib/.
@@ -322,7 +323,8 @@ function createRouter(options) {
     // The model of the last main request sent: the one an API error that ends the turn failed on (holdFailedModel).
     lastRequested: /** @type {string | null} */ (null),
     lastServedEffort: /** @type {{model:string, effort:string | number | null} | null} */ (null),
-    firstEffort: /** @type {{turnId:string, effort:string | number | null} | null} */ (null),
+    // The first request of the turn: what it sent, and to which model (holdWireEffort).
+    firstEffort: /** @type {{turnId:string, model:string, effort:string | number | null} | null} */ (null),
     // The latest main turn's id: `StopFailure` carries none, and its failure row belongs to that turn.
     mainTurnId: /** @type {string | null} */ (null),
     // The main turn whose API error held something, and the main turn that completed on an error: the engine raises
@@ -547,6 +549,7 @@ function traceOp(router, e, cfg, kind, input, selected, messages = null) {
         input.now ?? Date.now(),
         {
           ...input,
+          wireHold: wireHoldFor(router, cfg, e),
           taskProgress: messages ? progressEvidence(messages) : null,
           cursorUsed: Boolean(messages && selected?.historyCursor === messages.length),
         },
@@ -1809,8 +1812,8 @@ function openKeySettings($) {
 }
 
 // Whether this session's provider gives each effort its own prompt cache (effortSharesCache in lib/cost.mjs): Amazon
-// Bedrock, Google Cloud, Microsoft Foundry, a custom ANTHROPIC_BASE_URL (it may be a Claude apps gateway) or
-// CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS. A HIPAA configuration is not visible to a Mod. $.env.get takes literal names.
+// Bedrock, Google Cloud, Microsoft Foundry or CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS. A custom ANTHROPIC_BASE_URL does
+// not: real calls through a gateway (2026-12-16) read the cache across efforts as api.anthropic.com does. A HIPAA configuration is not visible to a Mod. $.env.get takes literal names.
 async function effortSplitsCacheOf($) {
   const flags = [
     await $.env.get('CLAUDE_CODE_USE_BEDROCK'),
@@ -1818,7 +1821,7 @@ async function effortSplitsCacheOf($) {
     await $.env.get('CLAUDE_CODE_USE_FOUNDRY'),
     await $.env.get('CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS'),
   ];
-  return flags.some(isSet) || Boolean(await $.env.get('ANTHROPIC_BASE_URL'));
+  return flags.some(isSet);
 }
 
 // The Claude Code profile directory this session runs under.
@@ -1856,6 +1859,11 @@ async function loadNativeConfig($, router) {
         nativePath: path,
         profileLabel: profileLabel(profile, await $.env.get('HOME'), provider),
         effortSplitsCache,
+        // Claude Code states effort per message unless its experimental betas are off, from the build the hold was
+        // measured on (lib/wire-effort.mjs).
+        effortPerMessage:
+          !isSet(await $.env.get('CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS')) &&
+          wireEffortSupported((await $.session.version().catch(() => null))?.version),
       },
       userFile,
       profile,
@@ -2466,6 +2474,15 @@ async function transcript($) {
 // The activity a route runs for, as the view labels it: only activity routing `on` applies one.
 const activityLabel = (cfg, decision) => (cfg.activityRouting === 'on' ? (decision.activity ?? null) : null);
 
+// The step's decision with the effort the request will carry (holdWireEffort), before anything names it.
+function holdStepEffort(router, cfg, e, loop) {
+  return holdWireEffort(loop, wireHoldFor(router, cfg, e));
+}
+
+// The same hold as the trace records it, so replay holds the effort the live step did.
+const wireHoldFor = (router, cfg, e) =>
+  wireHoldOf(cfg, { index: e.index, turnId: e.turnId, first: router.firstEffort });
+
 // A tool continuation whose turn shows stronger work than its route was chosen for moves up once (observedMove). Only
 // tool calls after the last applied review count (`loop.observedFrom`): the review judged the ones before. The
 // transcript is read only when some activity's route at this tier is stronger than the running one.
@@ -2493,9 +2510,12 @@ async function moveOnObserved($, router, cfg, loop, e, context, nativeModel) {
     held: heldAsSeen(heldIds(cfg, currentLoop.held, observedHolds, now), currentLoop.resolutions),
     now,
   };
-  const moved = observedMove(cfg, currentLoop, traceInput);
+  const moved = holdStepEffort(router, cfg, e, observedMove(cfg, currentLoop, traceInput));
   if (cfg.routingEngine === 'shadow') traceOp(router, e, cfg, 'observed', traceInput, moved, messages);
   if (moved === currentLoop) return currentLoop;
+  // A move that only raised the effort did not reach the wire (holdStepEffort): nothing changed to announce or price.
+  if (moved.decision.model === currentLoop.decision.model && moved.decision.effort === currentLoop.decision.effort)
+    return currentLoop;
   moved.checkpointPrefix = { count: messages.length, signature: historySignature(messages) };
   addDecision(
     router,
@@ -2557,10 +2577,14 @@ async function reviewMidTurn($, router, cfg, loop, e, { context, nativeModel, av
       now,
     };
     traceInput.held = heldIds(cfg, currentLoop.held, reviewHolds, traceInput.now);
-    const selected =
+    const selected = holdStepEffort(
+      router,
+      cfg,
+      e,
       cfg.routingEngine === 'auto'
         ? autoRoute(cfg, currentLoop, traceInput)
-        : chooseRoute(cfg, currentLoop, traceInput);
+        : chooseRoute(cfg, currentLoop, traceInput),
+    );
     if (cfg.routingEngine === 'shadow') traceOp(router, e, cfg, 'choose', traceInput, selected, messages);
     const previous = loop.decision;
     if (previous && (previous.model !== selected.decision.model || previous.effort !== selected.decision.effort))
@@ -4378,9 +4402,12 @@ async function continueMain($, router, cfg, prior, e, context, nativeModel, avai
     traceInput.facts = facts;
     traceInput.effortOverride = loop.decision.effortOverride;
     traceInput.engineModel = e.model;
-    loop = effortRoute(cfg, loop, traceInput);
+    loop = holdStepEffort(router, cfg, e, effortRoute(cfg, loop, traceInput));
   } else
-    loop =
+    loop = holdStepEffort(
+      router,
+      cfg,
+      e,
       cfg.routingEngine === 'auto'
         ? await continueAuto($, router, cfg, loop, e, context, {
             ...traceInput,
@@ -4388,7 +4415,8 @@ async function continueMain($, router, cfg, prior, e, context, nativeModel, avai
               assessment.evidence = value;
             },
           })
-        : continueRoute(cfg, loop, traceInput);
+        : continueRoute(cfg, loop, traceInput),
+    );
   await traceContinuation($, router, cfg, loop, e, traceInput, effortMessages);
   await updateView($, router, {
     ...continuationView(cfg, loop.decision, context),
@@ -5183,7 +5211,8 @@ export function register(on, options) {
       // An unobserved pass-through must not leave an older reply available for an effort command.
       if (!e.agentId) {
         router.lastServedEffort = null;
-        if (request.index === 0) router.firstEffort = { turnId: e.turnId, effort: request.effort ?? null };
+        if (request.index === 0)
+          router.firstEffort = { turnId: e.turnId, model: request.model, effort: request.effort ?? null };
       }
       return yield* next(request);
     };

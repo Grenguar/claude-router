@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A company gateway or proxy set with `ANTHROPIC_BASE_URL` no longer makes Router price an effort change as a cache miss. Calls through a gateway read the cache across efforts as direct calls do. Bedrock, Vertex, Foundry and `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS` still count as separate caches.
+- Router holds the turn's effort on tool steps only on Claude Code 2.1.348 or newer, where this was checked. Older builds keep choosing effort on every step.
+- On Claude 5.x models, Claude Code applies a new effort only on a request that carries your input, so an effort change inside a turn never ran. Router now chooses effort when the turn starts and keeps it for the turn's tool steps. A model change inside the turn still applies. The band, `/router decisions`, the savings and the dwell show the effort that was sent.
 - In a profile with Claude's cache, a DeepSeek, GLM, Kimi, GPT, MiniMax, MiMo, Qwen, Gemini, Grok, Llama or Mistral model that has no `cache` setting is now priced by its own provider's cache, without Claude's write premium. Auto can pick it where it used to overprice a switch. A `cache` you wrote still wins.
 - A Synthetic reply that reports its missed input twice, in the input and in the cache-write counter, is counted once, so the context size, the Usage tab and the band no longer double a cold start.
 - Router no longer treats a Claude cache as warm for five minutes in every session. On a Claude subscription the main conversation's cache lasts an hour, so a model you left eight minutes ago still counts as warm. After more than six requests on other models Router counts the cache as lost, because Claude no longer finds it, even within its lifetime. Models with an automatic cache, such as DeepSeek, are not limited this way.
