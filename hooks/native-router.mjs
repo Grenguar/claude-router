@@ -228,7 +228,7 @@ import {
   routeSnapshot,
   switchView,
 } from '../lib/view.mjs';
-import { holdWireEffort, wireHoldOf } from '../lib/wire-effort.mjs';
+import { holdWireEffort, wireEffortSupported, wireHoldOf } from '../lib/wire-effort.mjs';
 
 // The engine follows $ only into functions declared in this file, never across an import: every helper that takes $
 // lives here, and the pure parts live in lib/.
@@ -1811,8 +1811,8 @@ function openKeySettings($) {
 }
 
 // Whether this session's provider gives each effort its own prompt cache (effortSharesCache in lib/cost.mjs): Amazon
-// Bedrock, Google Cloud, Microsoft Foundry, a custom ANTHROPIC_BASE_URL (it may be a Claude apps gateway) or
-// CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS. A HIPAA configuration is not visible to a Mod. $.env.get takes literal names.
+// Bedrock, Google Cloud, Microsoft Foundry or CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS. A custom ANTHROPIC_BASE_URL does
+// not: real calls through a gateway (2026-12-16) read the cache across efforts as api.anthropic.com does. A HIPAA configuration is not visible to a Mod. $.env.get takes literal names.
 async function effortSplitsCacheOf($) {
   const flags = [
     await $.env.get('CLAUDE_CODE_USE_BEDROCK'),
@@ -1820,7 +1820,7 @@ async function effortSplitsCacheOf($) {
     await $.env.get('CLAUDE_CODE_USE_FOUNDRY'),
     await $.env.get('CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS'),
   ];
-  return flags.some(isSet) || Boolean(await $.env.get('ANTHROPIC_BASE_URL'));
+  return flags.some(isSet);
 }
 
 // The Claude Code profile directory this session runs under.
@@ -1858,8 +1858,11 @@ async function loadNativeConfig($, router) {
         nativePath: path,
         profileLabel: profileLabel(profile, await $.env.get('HOME'), provider),
         effortSplitsCache,
-        // Claude Code states effort per message unless its experimental betas are off (lib/wire-effort.mjs).
-        effortPerMessage: !isSet(await $.env.get('CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS')),
+        // Claude Code states effort per message unless its experimental betas are off, from the build the hold was
+        // measured on (lib/wire-effort.mjs).
+        effortPerMessage:
+          !isSet(await $.env.get('CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS')) &&
+          wireEffortSupported((await $.session.version().catch(() => null))?.version),
       },
       userFile,
       profile,
@@ -2469,9 +2472,6 @@ async function transcript($) {
 // The activity a route runs for, as the view labels it: only activity routing `on` applies one.
 const activityLabel = (cfg, decision) => (cfg.activityRouting === 'on' ? (decision.activity ?? null) : null);
 
-// A tool continuation whose turn shows stronger work than its route was chosen for moves up once (observedMove). Only
-// tool calls after the last applied review count (`loop.observedFrom`): the review judged the ones before. The
-// transcript is read only when some activity's route at this tier is stronger than the running one.
 // The step's decision with the effort the request will carry (holdWireEffort), before anything names it.
 function holdStepEffort(router, cfg, e, loop) {
   return holdWireEffort(loop, wireHoldFor(router, cfg, e));
@@ -2481,6 +2481,9 @@ function holdStepEffort(router, cfg, e, loop) {
 const wireHoldFor = (router, cfg, e) =>
   wireHoldOf(cfg, { index: e.index, turnId: e.turnId, first: router.firstEffort });
 
+// A tool continuation whose turn shows stronger work than its route was chosen for moves up once (observedMove). Only
+// tool calls after the last applied review count (`loop.observedFrom`): the review judged the ones before. The
+// transcript is read only when some activity's route at this tier is stronger than the running one.
 async function moveOnObserved($, router, cfg, loop, e, context, nativeModel) {
   if (cfg.routingEngine === 'auto' || !canMoveUp(cfg, loop.decision, e.effort)) return loop;
   const messages = await transcript($);

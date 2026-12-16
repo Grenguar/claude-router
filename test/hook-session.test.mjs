@@ -92,7 +92,6 @@ test('on a provider that gives each effort its own cache, the loop keys the obse
     ['CLAUDE_CODE_USE_VERTEX', 'true'],
     ['CLAUDE_CODE_USE_FOUNDRY', '1'],
     ['CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS', '1'],
-    ['ANTHROPIC_BASE_URL', 'https://gateway.example'],
   ]) {
     const h = harness();
     h.env.set(name, value);
@@ -101,6 +100,15 @@ test('on a provider that gives each effort its own cache, the loop keys the obse
     await drain(h.step(step));
     assert.deepEqual(Object.keys(h.loop().models), ['claude-opus-5-5@xhigh'], name);
   }
+});
+
+test('a custom ANTHROPIC_BASE_URL does not split the observed cache by effort', async () => {
+  const h = harness();
+  h.env.set('ANTHROPIC_BASE_URL', 'https://gateway.example');
+  await start(h);
+  await h.event('command.run', { command: 'router', args: 'pin high' });
+  await drain(h.step(step));
+  assert.deepEqual(Object.keys(h.loop().models), ['claude-opus-5-5']);
 });
 
 test('a failed routed request leaves an engine-selected fallback untouched', async () => {

@@ -504,7 +504,7 @@ Every dollar figure is a list-price estimate. Classifier calls are not included.
 | Question | Rule in `lib/cost.mjs` |
 | --- | --- |
 | Which cache | The model ID without `[1m]`, plus the effort if efforts do not share a cache |
-| Do efforts share a cache | Yes for the models in `EFFORT_SHARED_CACHE`, unless the session uses Bedrock, Vertex, Foundry, a custom `ANTHROPIC_BASE_URL` or `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`. `cache.effortScope` overrides this |
+| Do efforts share a cache | Yes for the models in `EFFORT_SHARED_CACHE`, unless the session uses Bedrock, Vertex, Foundry or `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`. `cache.effortScope` overrides this |
 | Which policy | `cachePolicy`: the model's own `cache`, then the profile's |
 | How big is the prefix | Cache read plus cache write tokens of the last reply from that model |
 | Is it warm | For 270 seconds: the 5-minute lifetime minus a 30-second margin |

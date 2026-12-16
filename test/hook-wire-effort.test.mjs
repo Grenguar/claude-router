@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { replayTable } from '../lib/replay.mjs';
-import { holdWireEffort, wireHoldOf } from '../lib/wire-effort.mjs';
+import { holdWireEffort, WIRE_EFFORT_FROM, wireEffortSupported, wireHoldOf } from '../lib/wire-effort.mjs';
 import { answering, CONFIG, drain, harness, JEV_KEY, start, step, traceOf } from './harness.mjs';
 import { assistant, jevResponse, toolResult, user } from './helpers.mjs';
 
@@ -33,6 +33,7 @@ async function opsTurn(h) {
 
 test('on a 5.x Claude model a tool step keeps the effort the turn began with, and the record says so', async () => {
   const h = harness(JEV_KEY);
+  h.version(WIRE_EFFORT_FROM);
   assert.deepEqual(await opsTurn(h), [
     'claude-haiku-5-5@high',
     'claude-haiku-5-5@high',
@@ -47,6 +48,7 @@ test('on a 5.x Claude model a tool step keeps the effort the turn began with, an
 
 test('an observed move that only strengthens the effort is not announced when the wire keeps the old one', async () => {
   const h = harness(JEV_KEY);
+  h.version(WIRE_EFFORT_FROM);
   h.files.set(
     CONFIG,
     JSON.stringify({
@@ -64,6 +66,7 @@ test('an observed move that only strengthens the effort is not announced when th
 
 test('with the experimental betas off every step takes the effort the router chose', async () => {
   const h = harness(JEV_KEY);
+  h.version(WIRE_EFFORT_FROM);
   await h.$.env.set('CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS', '1');
   assert.deepEqual(await opsTurn(h), [
     'claude-haiku-5-5@high',
@@ -76,12 +79,14 @@ test('with the experimental betas off every step takes the effort the router cho
 
 test('the dwell and the served route follow the effort that was sent', async () => {
   const h = harness(JEV_KEY);
+  h.version(WIRE_EFFORT_FROM);
   await opsTurn(h);
   assert.equal(h.loop().servedRoute, 'claude-opus-5-5@high');
 });
 
 test('a shadow trace of the held turn replays with no mismatch', async () => {
   const h = harness(JEV_KEY);
+  h.version(WIRE_EFFORT_FROM);
   h.files.set(CONFIG, JSON.stringify({ routingEngine: 'shadow' }));
   await opsTurn(h);
   await h.event('turn.complete', { turnId: 't1' });
@@ -103,4 +108,23 @@ test('only a model Claude Code states per message keeps the first effort', () =>
   assert.equal(holdWireEffort(loop('claude-opus-5-5'), hold).decision.effort, 'low');
   assert.equal(holdWireEffort(loop('claude-opus-4-8'), hold).decision.effort, 'high');
   assert.equal(holdWireEffort(loop('kimi-k3'), hold).decision.effort, 'high');
+});
+
+test('the hold applies from the build it was measured on, and older builds keep the old behavior', async () => {
+  for (const [version, held] of [
+    [WIRE_EFFORT_FROM, true],
+    ['2.1.400', true],
+    ['2.2.0', true],
+    ['2.1.347', false],
+    ['2.1.332', false],
+  ]) {
+    const h = harness(JEV_KEY);
+    h.version(version);
+    const efforts = [];
+    await opsTurn(h);
+    for (const r of h.requests) efforts.push(r.effort);
+    assert.equal(new Set(efforts).size === 1, held, version);
+  }
+  assert.equal(wireEffortSupported('2.1.349-beta.1'), true);
+  assert.equal(wireEffortSupported(undefined), false);
 });

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A company gateway or proxy set with `ANTHROPIC_BASE_URL` no longer makes Router price an effort change as a cache miss. Calls through a gateway read the cache across efforts as direct calls do. Bedrock, Vertex, Foundry and `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS` still count as separate caches.
+- Router holds the turn's effort on tool steps only on Claude Code 2.1.348 or newer, where this was checked. Older builds keep choosing effort on every step.
 - On Claude 5.x models, Claude Code applies a new effort only on a request that carries your input, so an effort change inside a turn never ran. Router now chooses effort when the turn starts and keeps it for the turn's tool steps. A model change inside the turn still applies. The band, `/router decisions`, the savings and the dwell show the effort that was sent.
 
 ## 1.41.0 (2026-12-15)
