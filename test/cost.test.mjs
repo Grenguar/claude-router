@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { lateralMove } from '../lib/activity.mjs';
 import { emptyLearned, learnReply } from '../lib/cache-model.mjs';
 import { DEFAULTS, loadConfig, resolveRoute } from '../lib/config.mjs';
 import * as native from '../lib/cost.mjs';
@@ -620,4 +621,28 @@ test('a cache without a lookback limit has no return cost', () => {
     models: { 'deepseek-v4-flash': { prefixTokens: 100_000, lastAt: now, requests: 3 } },
   };
   assert.equal(native.returnAdjustmentUsd(config, OPUS_X, flash, f, now), 0);
+});
+
+test('an activity move in shadow runs as without the rule and records what applying it would do', () => {
+  const ask = (returnRule, mass) =>
+    lateralMove({
+      config: loadConfig({ userFile: { policy: { returnRule } } }),
+      from: SONNET,
+      to: OPUS_X,
+      mass,
+      hold: false,
+      facts: sonnetAt(10),
+      now,
+      costs: native,
+    });
+  // A mass just over the bar without the rule, which the rule's extra cost for leaving a warm cache lifts above it.
+  const bar = ask('off', 0).estimate.threshold;
+  const mass = bar + 1e-6;
+  assert.equal(ask('off', mass).move, true);
+  assert.equal(ask('apply', mass).move, false);
+  const shadow = ask('shadow', mass);
+  assert.equal(shadow.move, true);
+  assert.deepEqual(shadow.estimate.returnRule, { move: false, reason: 'activity-pending' });
+  assert.equal(ask('off', mass).estimate.returnRule, undefined);
+  assert.equal(ask('shadow', 1).estimate.returnRule, undefined, 'both ways agree: nothing to record');
 });
