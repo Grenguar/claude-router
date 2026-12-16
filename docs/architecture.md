@@ -505,7 +505,7 @@ Every dollar figure is a list-price estimate. Classifier calls are not included.
 | Question | Rule in `lib/cost.mjs` |
 | --- | --- |
 | Which cache | The model ID without `[1m]`, plus the effort if efforts do not share a cache |
-| Do efforts share a cache | Yes for the models in `EFFORT_SHARED_CACHE`, unless the session uses Bedrock, Vertex, Foundry, a custom `ANTHROPIC_BASE_URL` or `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`. `cache.effortScope` overrides this |
+| Do efforts share a cache | Yes for the models in `EFFORT_SHARED_CACHE`, unless the session uses Bedrock, Vertex, Foundry or `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`. `cache.effortScope` overrides this |
 | Which policy | `cachePolicy`: the model's own `cache`, then the profile's |
 | How big is the prefix | Cache read plus cache write tokens of the last reply from that model |
 | Is it warm | For 270 seconds: the 5-minute lifetime minus a 30-second margin |
@@ -543,7 +543,7 @@ These facts limit the design. "Types" is the declaration file that Claude Code w
 | A spawn hook's model beats frontmatter and `CLAUDE_CODE_SUBAGENT_MODEL` | One decision is enough | `agent-spawn-probe.json` (2.1.296) |
 | Frontmatter is not in the spawn input | The hook reads the agent file | `agent-spawn-probe.json` |
 | A model change for a workflow agent applies from 2.1.321. On 2.1.296 it did not | `workflow-subagent` can be routed | Comment in `lib/subagents.mjs` |
-| Claude Code can keep a turn's first effort on later steps | The shown effort may not have run | [Known limits](routing.md#known-limits) |
+| Claude Code keeps a turn's first effort on later steps of 5.x Claude models | The router holds the turn's effort on those steps (`lib/wire-effort.mjs`) | [Known limits](routing.md#known-limits) |
 
 ## Deployment
 
