@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { emptyLearned, learnReply } from '../lib/cache-model.mjs';
+import { aliveMs, emptyLearned, hitChance, learnReply, readLearned } from '../lib/cache-model.mjs';
 import { DEFAULTS, loadConfig, resolveRoute } from '../lib/config.mjs';
 import * as native from '../lib/cost.mjs';
 import { cashGate, decide, initialState } from '../lib/policy.mjs';
@@ -447,7 +447,7 @@ const autoWarm = (config, { loop, learned }, id, at) =>
     at,
     native.cachePolicy(config, id),
     loop.requests,
-    native.learnedFor({ learned }, native.cacheKey(config, id, null)),
+    native.learnedFor({ learned }, id),
   );
 
 test('a DeepSeek cache is still warm after two hours', () => {
@@ -559,4 +559,44 @@ test('a prompt that shrank a little and fully read its cache is a hit, not a mis
     tokens: 100_000,
   });
   assert.deepEqual(missed.models.k.gap[0], [0, 1]);
+});
+
+test('what was learned belongs to the model id: any effort and the [1m] suffix share it', () => {
+  const reply = { previous: { prefixTokens: 10, lastAt: 0, requests: 0 }, now: 1, requests: 1, lifetimeMs: 1e9 };
+  const learned = learnReply(emptyLearned(), 'vendor-model[1m]', { ...reply, usage: { cache_read_input_tokens: 10 } });
+  assert.deepEqual(Object.keys(learned.models), ['vendor-model']);
+  assert.ok(native.learnedFor({ learned }, 'vendor-model'));
+  assert.ok(native.learnedFor({ learned }, 'vendor-model[1m]'));
+});
+
+test('an earlier record keyed by id@effort is dropped when read back', () => {
+  const counts = [
+    [1, 0],
+    [0, 0],
+    [0, 0],
+    [0, 0],
+    [0, 0],
+  ];
+  const read = readLearned({
+    models: {
+      'vendor-model@medium': { at: 1, gap: counts, away: counts.slice(0, 4) },
+      'vendor-model': { at: 1, gap: counts, away: counts.slice(0, 4) },
+    },
+  });
+  assert.deepEqual(Object.keys(read.models), ['vendor-model']);
+});
+
+test('a miss on a return counts only while the cache should still be alive, margin included', () => {
+  const cache = { lifetimeMs: 10 * MIN, warmMarginMs: 2 * MIN };
+  const previous = { prefixTokens: 10, lastAt: 0, requests: 0 };
+  const turn = (at) => ({
+    previous,
+    now: at,
+    requests: 3,
+    lifetimeMs: aliveMs(cache),
+    usage: { cache_read_input_tokens: 0 },
+  });
+  assert.equal(learnReply(emptyLearned(), 'k', turn(9 * MIN)).models.k, undefined);
+  assert.ok(learnReply(emptyLearned(), 'k', turn(7 * MIN)).models.k);
+  assert.equal(hitChance({ ...cache, lookbackRequests: null }, undefined, previous, 9 * MIN, 0) < 0.5, true);
 });
