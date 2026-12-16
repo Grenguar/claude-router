@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- In a profile with Claude's cache, a DeepSeek, GLM, Kimi, GPT, MiniMax, MiMo, Qwen, Gemini, Grok, Llama or Mistral model that has no `cache` setting is now priced by its own provider's cache, without Claude's write premium. Auto can pick it where it used to overprice a switch. A `cache` you wrote still wins.
+- A Synthetic reply that reports its missed input twice, in the input and in the cache-write counter, is counted once, so the context size, the Usage tab and the band no longer double a cold start.
 - Router no longer treats a Claude cache as warm for five minutes in every session. On a Claude subscription the main conversation's cache lasts an hour, so a model you left eight minutes ago still counts as warm. After more than six requests on other models Router counts the cache as lost, because Claude no longer finds it, even within its lifetime. Models with an automatic cache, such as DeepSeek, are not limited this way.
 
 ## 1.41.0 (2026-12-15)
