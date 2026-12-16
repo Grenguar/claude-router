@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- In a profile with Claude's cache, a DeepSeek, GLM, Kimi, GPT, MiniMax, MiMo, Qwen, Gemini, Grok, Llama or Mistral model that has no `cache` setting is now priced by its own provider's cache, without Claude's write premium. Auto can pick it where it used to overprice a switch. A `cache` you wrote still wins.
+- A Synthetic reply that reports its missed input twice, in the input and in the cache-write counter, is counted once, so the context size, the Usage tab and the band no longer double a cold start.
+
 ## 1.41.0 (2026-12-15)
 
 - Closing the `/model` picker or declining its switch, also `/model opus` on an older Opus, no longer turns routing off, and no longer counts as your move in **Cheaper → back up**. Picking the model you already run in the picker leaves routing on too; `/model <name>` with that model, or `/router off`, turns it off.

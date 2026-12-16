@@ -326,3 +326,44 @@ test('the cold-write cap uses the write price of the model’s own cache', () =>
   assert.equal(cashGate(capped, FLASH, at(100_000), now, native).blocked, false);
   assert.equal(cashGate(capped, FLASH, at(200_000), now, native).blocked, true);
 });
+
+test('a non-Claude model with no cache of its own is priced as automatic in a profile with Claude’s explicit cache', () => {
+  const config = loadConfig({
+    userFile: {
+      models: {
+        mine: { ...MIXED.models.flash, id: 'my-gateway-model', cache: undefined },
+        glm: { ...MIXED.models.flash, id: 'glm-5.4[1m]', cache: undefined },
+        gpt: { ...MIXED.models.flash, id: 'gpt-5.5', cache: undefined },
+        kimi: { ...MIXED.models.flash, id: 'kimi-k3.1-pro[1m]', cache: { mode: 'explicit' } },
+      },
+    },
+  });
+  assert.equal(config.cache.mode, 'explicit');
+  for (const id of ['glm-5.4[1m]', 'gpt-5.5', 'hf:deepseek-ai/DeepSeek-V4.1-Flash-1214'])
+    assert.equal(native.cachePolicy(config, id).mode, 'automatic', id);
+  // A cache the user wrote, a Claude ID with a gateway prefix and an alias that names no family keep the profile's.
+  assert.equal(native.cachePolicy(config, 'kimi-k3.1-pro[1m]').mode, 'explicit');
+  for (const id of ['anthropic.claude-opus-5-5-v1:0', 'claude-opus-5-5@20260101', 'my-gateway-model'])
+    assert.equal(native.cachePolicy(config, id), config.cache, id);
+  near(native.coldWriteUsd(config, 'glm', 100_000, now), 0.03);
+});
+
+test('equal non-zero input and creation count as one miss unless the cache is explicit', () => {
+  const usage = (id, input, creation) => ({
+    model: id,
+    input_tokens: input,
+    cache_read_input_tokens: 29_095,
+    cache_creation_input_tokens: creation,
+    output_tokens: 5,
+  });
+  const synthetic = usage('hf:deepseek-ai/DeepSeek-V4.1-Flash-1214', 517, 517);
+  assert.deepEqual(native.reportedUsage(MIXED, synthetic), { ...synthetic, cache_creation_input_tokens: 0 });
+  // A real write, a reply without a miss, and Claude's explicit cache stay as reported.
+  for (const same of [
+    usage('deepseek-flash', 517, 9000),
+    usage('deepseek-flash', 0, 0),
+    usage('claude-opus-5-5', 5, 5),
+  ])
+    assert.equal(native.reportedUsage(MIXED, same), same);
+  assert.equal(native.reportedUsage(MIXED, undefined), undefined);
+});
