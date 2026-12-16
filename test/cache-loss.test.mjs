@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { cacheLossOf, cacheLossSummary, writeCause } from '../lib/cache-loss.mjs';
-import { DEFAULTS } from '../lib/config.mjs';
+import { DEFAULTS, loadConfig } from '../lib/config.mjs';
 import { emptyUsage, recordUsage, replyEntry, summarize } from '../lib/usage.mjs';
 
 const NOW = 10_000_000;
@@ -47,6 +47,18 @@ test('a return after the cache lifetime is ttl, by the lifetime the entry was wr
 test('a return after more than the lookback window of other models’ requests is lookback, inside the lifetime', () => {
   assert.equal(cause(loop({ away: 6 }), usage(100_000, 1_000)), 'growth');
   assert.equal(cause(loop({ away: 7 }), usage(0, 100_000)), 'lookback');
+});
+
+// claude-proxy marks the old boundary on a return to Claude, so a cache can be read past the lookback window, and the
+// proxy's profiles set no lookback limit at all.
+test('a write on top of a cache that was read is growth, past its lifetime or the lookback window too', () => {
+  assert.equal(cause(loop({ away: 7 }), usage(100_000, 1_000)), 'growth');
+  assert.equal(cause(loop({ ageMs: 301_000 }), usage(100_000, 1_000)), 'growth');
+});
+
+test('a cache without a lookback limit never blames the lookback', () => {
+  const config = loadConfig({ userFile: { cache: { lookbackRequests: null } } });
+  assert.equal(cause(loop({ away: 15 }), usage(0, 100_000), config), 'unexplained');
 });
 
 test('an expired cache is ttl even when the lookback window was also passed', () => {
