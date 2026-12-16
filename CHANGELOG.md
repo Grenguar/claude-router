@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Router prices a model with an automatic cache, such as DeepSeek, Kimi or GLM, by how long that provider keeps it. A model you used a moment ago now counts its prompt at the cache price instead of a range from full hit to full miss, so switching to DeepSeek is no longer overpriced, and a short-lived cache (GLM-5.3-Flash on Valar, about 5 minutes) still counts as cold after a pause. Router also learns from each reply whether the cache really hit, and trusts that over its starting guess. Set `cache.lifetimeMs` and `cache.lookbackRequests` on a model to give the starting guess, for example 10 requests for GPT-6 through claude-proxy.
 - Router no longer treats a Claude cache as warm for five minutes in every session. On a Claude subscription the main conversation's cache lasts an hour, so a model you left eight minutes ago still counts as warm. After more than six requests on other models Router counts the cache as lost, because Claude no longer finds it, even within its lifetime. Models with an automatic cache, such as DeepSeek, are not limited this way.
 
 ## 1.41.0 (2026-12-15)

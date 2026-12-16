@@ -19,6 +19,7 @@ import {
 } from '../lib/auto-engine.mjs';
 import { adviceActivity, autoRoute, liveEvidence, observeAutoFallback } from '../lib/auto-route.mjs';
 import { renderBand, renderRouteLine, switchToast } from '../lib/band.mjs';
+import { emptyLearned, mergeLearned, readLearned, storedLearned } from '../lib/cache-model.mjs';
 import { ClassifierClient } from '../lib/classifier-client.mjs';
 import { classifierDestination, resolveCredentials } from '../lib/classifier-contract.mjs';
 import {
@@ -178,6 +179,7 @@ import {
   isModelAllowed,
   isNativeFallback,
   isSameModel,
+  learnFromReply,
   nativeFacts,
   observedMove,
   observeResponse,
@@ -353,6 +355,10 @@ function createRouter(options) {
       null
     ),
     ledgerRefreshDue: false,
+    // What the replies taught about each automatic cache (cache-model.mjs): kept here, read from the store at the start
+    // and written at the end of a turn that learned something (flushLearned). One record for every session.
+    learned: emptyLearned(),
+    learnedDirty: false,
     // The checks of this session's records against the store in progress, by kind (checkOwn), and a fold chain
     // running (foldLater).
     ownChecks: /** @type {Map<string, Promise<void>>} */ (new Map()),
@@ -1479,6 +1485,7 @@ async function refreshAfterStart($, router) {
   const { patch, read } = await readLedgers($, router);
   await updateView($, router, { ...patch, holds }).catch(() => {});
   await loadDecisionRecord($, router).catch(() => {});
+  await loadLearned($, router).catch(() => {});
   await pruneDecisionRecords($);
   // One fold chain per process: the lease names a session, and two chains of one session would both pass it.
   if ((await $.session.id()) !== sessionId || router.folding) return;
@@ -1990,7 +1997,7 @@ async function* passMain($, e, next, previous, version, nativeModel, reason, rou
     rememberServedEffort(router, e.turnId, e, response);
     const at = Date.now();
     const cfg = auto ? turn.config : router.config;
-    let observed = observeResponse(cfg, loop, {
+    let observed = observeAndLearn(router, cfg, loop, {
       usage: response.usage,
       requestedModel: e.model,
       effort: e.effort ?? null,
@@ -2449,6 +2456,7 @@ function stepFacts(cfg, router, loop, e, messages, context) {
     effort: e.effort,
     turnId: e.turnId,
     contextTokens: context.tokens,
+    learned: router.learned,
     progress: isProgressOrigin(router.turnOrigins.get(e.turnId)),
   });
 }
@@ -2704,7 +2712,7 @@ async function publishReply(
 async function observeRouted($, router, { turnId, cfg, loop, loopVersion, request, response, nativeModel }) {
   // When the reply arrived: the awaits below can cross midnight or the hour it is kept under.
   const at = Date.now();
-  let observed = observeResponse(cfg, loop, {
+  let observed = observeAndLearn(router, cfg, loop, {
     usage: response.usage,
     requestedModel: request.model,
     effort: request.effort ?? null,
@@ -2775,6 +2783,40 @@ async function observeRouted($, router, { turnId, cfg, loop, loopVersion, reques
       usage: response.usage,
       at,
     });
+}
+
+// observeResponse, and the reply added to what the router has learned about its model's cache. Synchronous, so no reply is lost between
+// the awaits of a turn; the store is written when the turn completes.
+function observeAndLearn(router, cfg, loop, reply) {
+  const observed = observeResponse(cfg, loop, reply);
+  const next = learnFromReply(cfg, router.learned, loop, observed, reply);
+  if (next !== router.learned) {
+    router.learned = next;
+    router.learnedDirty = true;
+  }
+  return observed;
+}
+
+const LEARNED_KEY = 'cache:learned:v1';
+
+// The record read at the start, from a timer: a model's counts from other sessions count from the first turn.
+async function loadLearned($, router) {
+  const stored = readLearned(await $.store.get(LEARNED_KEY));
+  router.learned = mergeLearned(stored, router.learned);
+}
+
+// Written when a turn that learned something completes, not per reply: one read and one write for the turn. Another
+// session's newer counts for a model win, so a model two sessions share keeps the newer reading.
+async function flushLearned($, router) {
+  if (!router.learnedDirty) return;
+  router.learnedDirty = false;
+  try {
+    const stored = readLearned(await $.store.get(LEARNED_KEY));
+    router.learned = mergeLearned(router.learned, stored);
+    await $.store.set(LEARNED_KEY, storedLearned(router.learned));
+  } catch {
+    // The counts stay in memory; the next turn that learns something writes them again.
+  }
 }
 
 // The main conversation's prompt-cache lifetime by Claude Code's rule (sessionCacheTtl), or null when a reading
@@ -5038,6 +5080,7 @@ async function completeTurn($, router, e) {
     await placeRouteLine($, router, e, turn);
     if (turn) await recordFinishedTurn($, router, turn, e.isAborted).catch(() => {});
     if (router.turnUsage.has(e.turnId)) await flushUsage($, router, e.turnId, turn?.switched ?? null);
+    await flushLearned($, router);
   } finally {
     // The turn's rows leave it even when its bookkeeping failed, so none stay pending for the rest of the session.
     router.completing.delete(e.turnId);
