@@ -445,6 +445,18 @@ test('an explicit cache is lost after more than six requests on other models, wi
   assert.equal(warmAt(DEFAULTS, away(15), 'claude-sonnet-5-5', now + 4 * MIN), 'unknown');
 });
 
+// claude-proxy marks the old boundary on a return to Claude, so its profiles set no lookback limit.
+test('an explicit cache without a lookback limit stays warm however many requests come between', () => {
+  const config = loadConfig({ userFile: { cache: { lookbackRequests: null } } });
+  const loop = replies(
+    config,
+    [['claude-sonnet-5-5', now], ...Array.from({ length: 15 }, (_, i) => ['claude-opus-5-5', now + (i + 1) * 15_000])],
+    '1h',
+  );
+  assert.equal(native.cachePolicy(config, 'claude-sonnet-5-5').lookbackRequests, null);
+  assert.equal(warmAt(config, loop, 'claude-sonnet-5-5', now + 4 * MIN), 'fresh');
+});
+
 test('an automatic cache is priced the same after fifteen requests away', () => {
   const config = loadConfig({
     userFile: {
