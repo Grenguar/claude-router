@@ -270,7 +270,7 @@ See [Choose the classifier](#choose-the-classifier) to switch.
   <img src="images/desktop-pane-usage-light.png" alt="The Usage tab over 7 days: period buttons, a summary table of cost against unrouted, a cost trend, a breakdown by activity, a worth-a-look note with a Routes button, a subagents section and Delete history." width="560">
 </picture>
 
-The tab reads top down: period, summary, trend, breakdown, worth a look, subagents, about these numbers, **Delete history**. In a terminal **Delete history** is under the period, so a short pane still shows it. See [Compare routing with no routing](#compare-routing-with-no-routing).
+The tab reads top down: period, summary, trend, breakdown, worth a look, cache writes, subagents, about these numbers, **Delete history**. In a terminal **Delete history** is under the period, so a short pane still shows it. See [Compare routing with no routing](#compare-routing-with-no-routing).
 
 ### Save and undo changes
 
@@ -504,6 +504,7 @@ The router finds plan billing from the plan windows Claude Code reports. Without
 - The cost chart shows hours for Session and Today, weeks beyond 45 days, days otherwise.
 - **What if** (`c`) prices the period's tokens on each model alone beside the routed cost. **Trend** (`c`) goes back.
 - **WORTH A LOOK** needs 20 routed replies and lists up to three findings: a cell that carried a quarter or more of the cost, cache rebuilds that used 15% or more of the saving, and the cell that ran most above your model. Each has a button to **Routes** or **Policy**. The tab never says which model to use. It does not measure answer quality.
+- **CACHE WRITES** shows what the routed replies wrote to the prompt cache, at list price, by cause: `new context` is the normal tail on a cache that was read. The rest are writes a live cache would have read: `first request on a model`, `return beyond lookback` (more than six requests on other models in between), `return after TTL`, `compaction`, `effort change` (on a model whose cache effort splits) and `unexplained` (a live cache that read far less than its last prefix). Under it each model has its replies, its **read** share of input and its **hit** rate, the replies that read the cache. Replies recorded before this section existed have no cache record, so older periods show nothing. Replies that Router did not route are not counted.
 - **SUBAGENTS** shows one square per agent in its model's color. Filled `■` means the router moved it. Hollow `□` means Claude Code's pick ran. **ROUTED** lists agent types with cost and **vs CC**. **NOT ROUTED** lists agents Claude Code picked, with why: `the workflow sets it`, `your model`, `its agent file sets it`.
 - The daily records keep 400 days. **All** also counts older undated totals.
 

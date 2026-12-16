@@ -12,7 +12,7 @@ import {
 } from '../lib/subagents.mjs';
 import { recordUsage } from '../lib/usage.mjs';
 import { controls, ELEMENTS, recorder, screen } from './harness.mjs';
-import { at, NOW, OTHER, reply, SESSION, STORE } from './usage-fixtures.mjs';
+import { at, CACHE_SESSION, NOW, OTHER, reply, SESSION, STORE } from './usage-fixtures.mjs';
 
 const LEGACY = {
   version: 1,
@@ -445,4 +445,21 @@ test('every pass-through reason fits its row unclipped', () => {
       all.some((line) => line.startsWith(`  ▸ ${PASS_LABEL[reason]} `)),
       `${reason}: ${all.join('\n')}`,
     );
+});
+
+test('the cache writes list each cause with its cost, then each model’s read share and hit rate', () => {
+  const all = lines({ usageSession: CACHE_SESSION, usageStore: CACHE_SESSION });
+  const head = all.findIndex((line) => line.startsWith('CACHE WRITES'));
+  assert.ok(head >= 0);
+  const block = all.slice(head, head + 14).map((line) => line.trim().replace(/\s+/g, ' '));
+  assert.ok(block.includes('return after TTL 1 95.0K ≈$0.36'));
+  assert.ok(block.includes('first request on a model 1 90.0K ≈$0.34'));
+  assert.ok(block.includes('new context 1 4.0K ≈$0.12'));
+  assert.ok(block.some((line) => line.startsWith('≈$0.82 written · ≈$0.70 of it written again')));
+  assert.ok(block.some((line) => line.startsWith('Sonnet 5.5 2 ') && line.includes(' 0% ')));
+  assert.ok(block.some((line) => line.startsWith('Opus 5.5 1 ') && line.endsWith('100% ≈$0.12')));
+});
+
+test('a period whose replies kept no cache record draws no cache writes', () => {
+  assert.ok(!lines({}).some((line) => line.includes('CACHE WRITES')));
 });

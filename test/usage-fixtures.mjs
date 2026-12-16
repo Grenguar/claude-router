@@ -34,7 +34,7 @@ const KINDS = {
     switchUsd: 0,
   },
 };
-export const reply = (when, kind) => {
+export const reply = (when, kind, cacheLoss = null) => {
   const { activity, tier, route, ...prices } = KINDS[kind];
   return replyEntry({
     mode: 'balanced',
@@ -50,6 +50,7 @@ export const reply = (when, kind) => {
       'claude-opus-5-5': { yoursUsd: prices.yoursUsd },
     },
     usage: USAGE,
+    cacheLoss,
   });
 };
 // This session today: 6 code, 10 explore and 4 hard replies, two per turn, between 9:00 and 13:00, 4 route switches.
@@ -72,3 +73,18 @@ export const OTHER = [at(2026, 10, 12), at(2026, 10, 1)].reduce(
   emptyUsage(),
 );
 export const STORE = mergeUsage([SESSION, OTHER]);
+// A session whose replies kept cache records: two Sonnet replies (a first write, then a return after the TTL) and an
+// Opus reply that read its cache.
+export const CACHE_SESSION = (() => {
+  const loss = (model, cause, hit, tokens, usd) => ({ model, cause, hit, tokens, usd });
+  const when = at(2026, 10, 13, 10);
+  return recordUsage(
+    emptyUsage(),
+    [
+      reply(when, 'code', loss('claude-sonnet-5-5', 'first', false, 90_000, 0.34)),
+      reply(when, 'code', loss('claude-sonnet-5-5', 'ttl', false, 95_000, 0.36)),
+      reply(when, 'hard', loss('claude-opus-5-5', 'growth', true, 4_000, 0.12)),
+    ],
+    { now: when },
+  );
+})();

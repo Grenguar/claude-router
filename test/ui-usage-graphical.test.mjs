@@ -14,7 +14,7 @@ const { kit } = await import('../lib/ui/terminal/kit.mjs');
 const { toneColor } = await import('../lib/ui/tokens.mjs');
 const { CLAUDE, ROUTED } = await import('./band-states.mjs');
 const { byKey, controls, ELEMENTS, find, kids, recorder, texts, unique } = await import('./harness.mjs');
-const { at, NOW, OTHER, reply, SESSION, STORE } = await import('./usage-fixtures.mjs');
+const { at, CACHE_SESSION, NOW, OTHER, reply, SESSION, STORE } = await import('./usage-fixtures.mjs');
 const { emptyUsage, recordUsage, replyEntry } = await import('../lib/usage.mjs');
 
 const SURFACES = ['desktop', 'vscode', 'mobile'];
@@ -170,6 +170,24 @@ const MIXED_BILLING = {
 };
 
 for (const surface of SURFACES) {
+  test(`${surface}: a period with cache records adds a Cache writes card after Worth a look, by cause and by model`, () => {
+    const tree = draw({ usageSession: CACHE_SESSION, usageStore: CACHE_SESSION }, { surface });
+    assert.deepEqual(cards(tree).map(titleOf).slice(0, 5), [
+      'Summary',
+      'Trend',
+      'Breakdown',
+      'Cache writes',
+      'Subagents',
+    ]);
+    const words = texts(card(tree, 'Cache writes'));
+    for (const text of ['Return after TTL', '95.0K', '≈$0.36', 'Sonnet 5.5', 'Opus 5.5', '100%'])
+      assert.ok(
+        words.some((word) => word === text || word === text.toLowerCase()),
+        `${text} in ${words.join('|')}`,
+      );
+    assert.ok(words.includes('≈$0.82 written · ≈$0.70 of it written again'), words.join('|'));
+  });
+
   test(`${surface}: the cards in order, Delete history on its own row after them`, () => {
     const tree = draw({}, { surface });
     assert.deepEqual(cards(tree).map(titleOf), [

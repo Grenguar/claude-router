@@ -19,6 +19,7 @@ import {
 } from '../lib/auto-engine.mjs';
 import { adviceActivity, autoRoute, liveEvidence, observeAutoFallback } from '../lib/auto-route.mjs';
 import { renderBand, renderRouteLine, switchToast } from '../lib/band.mjs';
+import { cacheLossOf } from '../lib/cache-loss.mjs';
 import { ClassifierClient } from '../lib/classifier-client.mjs';
 import { classifierDestination, resolveCredentials } from '../lib/classifier-contract.mjs';
 import {
@@ -2774,6 +2775,10 @@ async function observeRouted($, router, { turnId, cfg, loop, loopVersion, reques
       byId: Object.fromEntries(Object.entries(compared?.replies ?? {}).map(([alias, r]) => [cfg.models[alias].id, r])),
       usage: response.usage,
       at,
+      // Judged by the loop as it was before this reply (`loop`), which still holds the model's last cache state.
+      cacheLoss: compared?.ttl
+        ? cacheLossOf(cfg, loop, { usage: response.usage, effort: request.effort ?? null, ttl: compared.ttl, now: at })
+        : null,
     });
 }
 
@@ -2822,7 +2827,11 @@ async function compareYours($, router, loop, response, servedEffort, nativeModel
 // A routed reply, priced against your model now, added to the turn's running replies, which the view counts at once
 // and turn.complete adds to the usage record. `route` is the served model's `id@effort`, `yours` your model's id,
 // `byId` the reply priced against each model as yours, keyed by model id; `at` when the reply arrived (ms).
-async function addUsageEntry($, router, { turnId, compared, observedUsd, tier, route, yours, byId, usage, at }) {
+async function addUsageEntry(
+  $,
+  router,
+  { turnId, compared, observedUsd, tier, route, yours, byId, usage, at, cacheLoss },
+) {
   try {
     const view = router.view ?? (await readView($, router));
     if (compared.reply || Number.isFinite(observedUsd)) {
@@ -2838,6 +2847,7 @@ async function addUsageEntry($, router, { turnId, compared, observedUsd, tier, r
         observedUsd,
         replies: byId,
         usage,
+        cacheLoss,
       });
       router.turnUsage.set(turnId, [...(router.turnUsage.get(turnId) ?? []), entry]);
       await updateView($, router, ledgerView(router, ['usage']));
