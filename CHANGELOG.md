@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- On Claude 5.x models, Claude Code applies a new effort only on a request that carries your input, so an effort change inside a turn never ran. Router now chooses effort when the turn starts and keeps it for the turn's tool steps. A model change inside the turn still applies. The band, `/router decisions`, the savings and the dwell show the effort that was sent.
+
 ## 1.41.0 (2026-12-15)
 
 - Closing the `/model` picker or declining its switch, also `/model opus` on an older Opus, no longer turns routing off, and no longer counts as your move in **Cheaper → back up**. Picking the model you already run in the picker leaves routing on too; `/model <name>` with that model, or `/router off`, turns it off.
