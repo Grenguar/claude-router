@@ -2508,6 +2508,9 @@ async function moveOnObserved($, router, cfg, loop, e, context, nativeModel) {
   const moved = holdStepEffort(router, cfg, e, observedMove(cfg, currentLoop, traceInput));
   if (cfg.routingEngine === 'shadow') traceOp(router, e, cfg, 'observed', traceInput, moved, messages);
   if (moved === currentLoop) return currentLoop;
+  // A move that only raised the effort did not reach the wire (holdStepEffort): nothing changed to announce or price.
+  if (moved.decision.model === currentLoop.decision.model && moved.decision.effort === currentLoop.decision.effort)
+    return currentLoop;
   moved.checkpointPrefix = { count: messages.length, signature: historySignature(messages) };
   addDecision(
     router,

@@ -45,6 +45,23 @@ test('on a 5.x Claude model a tool step keeps the effort the turn began with, an
   assert.deepEqual(h.view().lastSwitch.to, { tier: 'medium', model: 'claude-opus-5-5', effort: 'high' });
 });
 
+test('an observed move that only strengthens the effort is not announced when the wire keeps the old one', async () => {
+  const h = harness(JEV_KEY);
+  h.files.set(
+    CONFIG,
+    JSON.stringify({
+      activities: {
+        ops: { medium: { model: 'haiku', effort: 'high' } },
+        code: { medium: { model: 'haiku', effort: 'xhigh' } },
+      },
+    }),
+  );
+  assert.deepEqual(await opsTurn(h), Array(4).fill('claude-haiku-5-5@high'));
+  assert.deepEqual(h.toasts, []);
+  assert.equal(h.loop().decision.effort, 'high');
+  assert.equal(h.view().lastSwitch ?? null, null);
+});
+
 test('with the experimental betas off every step takes the effort the router chose', async () => {
   const h = harness(JEV_KEY);
   await h.$.env.set('CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS', '1');
