@@ -90,16 +90,16 @@ function requestOf(j, sinceMs) {
   };
 }
 
-async function requestsOf(file, sinceMs, needle = 'input_tokens') {
-  const seen = new Set();
-  const out = [];
+// A streamed message is written to the transcript several times under one ID; stop_reason is only set on the last.
+// `keep` picks the first or the last record of each ID.
+async function requestsOf(file, sinceMs, needle = 'input_tokens', keep = 'first') {
+  const byId = new Map();
   for await (const j of jsonLines(file, needle)) {
     const r = requestOf(j, sinceMs);
-    if (!r || seen.has(r.id)) continue;
-    seen.add(r.id);
-    out.push(r);
+    if (!r || (keep === 'first' && byId.has(r.id))) continue;
+    byId.set(r.id, r);
   }
-  return out;
+  return [...byId.values()];
 }
 
 // Verdict of a request against the prompt it should have continued: 'hit', 'miss' or null (partial read).
@@ -359,7 +359,7 @@ export async function waits(roots, sinceMs, out) {
       for (const f of fs.readdirSync(pdir)) {
         const transcript = path.join(pdir, f);
         if (!f.endsWith('.jsonl') || fs.statSync(transcript).mtimeMs < sinceMs) continue;
-        const reqs = (await requestsOf(transcript, sinceMs, 'cache_')).filter(
+        const reqs = (await requestsOf(transcript, sinceMs, 'cache_', 'last')).filter(
           (r) => !r.sidechain && (r.read > 0 || r.write > 0),
         );
         reqs.sort((a, b) => a.at - b.at);

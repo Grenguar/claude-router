@@ -86,3 +86,11 @@ test('unknown subcommand and missing directory fail with a message', async () =>
   assert.match(missing.text, /No such directory/);
   assert.equal((await run(['providers', '--days', '0'])).code, 2);
 });
+
+test('waits reads the stop reason from the last record of a streamed message', async () => {
+  const partial = line('s1', M, 0, 0, 100).replace('"stop_reason":"tool_use"', '"stop_reason":null');
+  const final = line('s1', M, 0, 0, 100).replace('"stop_reason":"tool_use"', '"stop_reason":"end_turn"');
+  const root = fixture([partial, final, line('s2', M, 10, 100, 100)]);
+  const { text } = await run(['waits', root]);
+  assert.match(text, /^5-60m +sub: 0 pauses.*human: 1 pauses/m);
+});
