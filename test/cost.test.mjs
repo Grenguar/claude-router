@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { aliveMs, emptyLearned, hitChance, learnReply, readLearned } from '../lib/cache-model.mjs';
 import { DEFAULTS, loadConfig, resolveRoute } from '../lib/config.mjs';
 import * as native from '../lib/cost.mjs';
 import { cashGate, decide, initialState } from '../lib/policy.mjs';
-import { emptyLoop, observeResponse } from '../lib/route.mjs';
+import { emptyLoop, learnFromReply, observeResponse } from '../lib/route.mjs';
 import { advice as adviceOf } from './helpers.mjs';
 
 const now = 1_000_000;
@@ -275,10 +276,10 @@ test('a cache policy follows the model, through a snapshot, a context suffix or 
   assert.equal(native.cachePolicy(config, undefined), config.cache);
 });
 
-test('an automatic cache is never assumed warm beside an explicit one that is', () => {
+test('an automatic cache counts as warm within its lifetime, beside an explicit one', () => {
   const state = { prefixTokens: 100_000, lastAt: now };
   const fresh = (id) => native.cacheState(state, now, native.cachePolicy(MIXED, id));
-  assert.deepEqual([fresh('claude-opus-5-5'), fresh('deepseek-flash')], ['fresh', 'unknown']);
+  assert.deepEqual([fresh('claude-opus-5-5'), fresh('deepseek-flash')], ['fresh', 'fresh']);
 });
 
 test('a mixed switch compares the warm incumbent with one miss, then reads on both sides', () => {
@@ -464,4 +465,196 @@ test('an automatic cache is priced the same after fifteen requests away', () => 
       now + MIN,
     );
   assert.deepEqual(bounds(16), bounds(2));
+});
+
+// Automatic caches: a reply is recorded, and what the replies teach reaches the next decision, as the hook does it.
+const AUTO_TOKENS = 100_000;
+function autoReplies(config, model, steps) {
+  let loop = emptyLoop(config, model);
+  let learned = emptyLearned();
+  for (const [served, at, read = AUTO_TOKENS] of steps) {
+    const params = {
+      usage: {
+        model: served,
+        input_tokens: AUTO_TOKENS - read,
+        cache_read_input_tokens: read,
+        cache_creation_input_tokens: 0,
+        output_tokens: 10,
+      },
+      requestedModel: served,
+      effort: null,
+      stopReason: 'end_turn',
+      now: at,
+    };
+    const next = observeResponse(config, loop, params);
+    learned = learnFromReply(config, learned, loop, next, params);
+    loop = next;
+  }
+  return { loop, learned };
+}
+const automatic = (cache, id = 'vendor-model') =>
+  loadConfig({
+    userFile: {
+      models: { m: { ...tiny, id, cache: { mode: 'automatic', writeMultiplier: {}, ttlMs: {}, ...cache } } },
+      routes: { micro: { model: 'm' } },
+    },
+  });
+const autoWarm = (config, { loop, learned }, id, at) =>
+  native.cacheState(
+    loop.models[native.cacheKey(config, id, null)],
+    at,
+    native.cachePolicy(config, id),
+    loop.requests,
+    native.learnedFor({ learned }, id),
+  );
+
+test('a DeepSeek cache is still warm after two hours', () => {
+  const config = loadConfig({ provider: 'deepseek' });
+  const id = config.models.flash.id;
+  const seen = autoReplies(config, id, [[id, now]]);
+  assert.equal(autoWarm(config, seen, id, now + 2 * 60 * MIN), 'fresh');
+  const route = resolveRoute(config, 'micro');
+  const key = native.routeCacheKey(config, route, null);
+  const facts = { models: { [key]: Object.values(seen.loop.models)[0] }, effort: null, requests: seen.loop.requests };
+  const read = config.models.flash.cacheRead;
+  // The whole 100k prompt is held: it is read at the cache price, not priced from a full hit to a full miss.
+  near(native.inputBounds(config, route, AUTO_TOKENS, facts, now + 2 * 60 * MIN).min, (read * AUTO_TOKENS) / 1e6);
+  assert.ok(
+    native.inputBounds(config, route, AUTO_TOKENS, facts, now + 2 * 60 * MIN).max <
+      (config.models.flash.input * AUTO_TOKENS) / 1e6 / 2,
+  );
+});
+
+test('a cache that lives five minutes is cold after twenty', () => {
+  const config = automatic({ lifetimeMs: 5 * MIN, warmMarginMs: 0 }, 'zai-org/GLM-5.3-Flash');
+  const seen = autoReplies(config, 'zai-org/GLM-5.3-Flash', [['zai-org/GLM-5.3-Flash', now]]);
+  assert.equal(autoWarm(config, seen, 'zai-org/GLM-5.3-Flash', now + 2 * MIN), 'fresh');
+  assert.equal(autoWarm(config, seen, 'zai-org/GLM-5.3-Flash', now + 20 * MIN), 'unknown');
+});
+
+test('a cache with a lookback of ten requests is cold after fifteen others and warm after five', () => {
+  const config = automatic({ lifetimeMs: 30 * MIN, lookbackRequests: 10 }, 'gpt-6.2-sol');
+  const away = (count) =>
+    autoReplies(config, 'gpt-6.2-sol', [
+      ['gpt-6.2-sol', now],
+      ...Array.from({ length: count }, (_, i) => ['claude-opus-5-5', now + (i + 1) * 5_000]),
+    ]);
+  assert.equal(autoWarm(config, away(5), 'gpt-6.2-sol', now + MIN), 'fresh');
+  assert.equal(autoWarm(config, away(15), 'gpt-6.2-sol', now + MIN), 'unknown');
+});
+
+test('an automatic cache has no lookback unless its settings give one, whichever mode the profile has', () => {
+  assert.equal(automatic({}).models.m.cache.lookbackRequests, undefined);
+  assert.equal(native.cachePolicy(automatic({}), 'vendor-model').lookbackRequests, null);
+  assert.equal(native.cachePolicy(automatic({ lookbackRequests: 10 }), 'vendor-model').lookbackRequests, 10);
+  assert.equal(loadConfig({ provider: 'deepseek' }).cache.lookbackRequests, null);
+  assert.equal(loadConfig({ userFile: { cache: { mode: 'automatic' } } }).cache.lookbackRequests, null);
+  assert.equal(DEFAULTS.cache.lookbackRequests, 6);
+});
+
+test('replies that missed lower the estimate of an automatic cache, and replies that hit keep it', () => {
+  const config = automatic({ lifetimeMs: 60 * MIN });
+  const id = 'vendor-model';
+  const key = native.cacheKey(config, id, null);
+  // Each reply 10 minutes after the last, where the settings expect a hit.
+  const chain = (reads) =>
+    autoReplies(
+      config,
+      id,
+      reads.map((read, i) => [id, now + i * 10 * MIN, read]),
+    );
+  const route = resolveRoute(config, 'micro');
+  const price = (seen) =>
+    native.inputBounds(
+      config,
+      route,
+      AUTO_TOKENS,
+      { models: { [key]: seen.loop.models[key] }, learned: seen.learned, effort: null, requests: seen.loop.requests },
+      seen.loop.lastRequest.at + 10 * MIN,
+    ).max;
+  const hits = chain([0, ...Array(6).fill(AUTO_TOKENS)]);
+  const misses = chain([0, ...Array(6).fill(0)]);
+  assert.ok(price(misses) > price(hits) * 3, `${price(misses)} vs ${price(hits)}`);
+  assert.equal(autoWarm(config, hits, id, hits.loop.lastRequest.at + 10 * MIN), 'fresh');
+  assert.equal(autoWarm(config, misses, id, misses.loop.lastRequest.at + 10 * MIN), 'unknown');
+});
+
+test('what was learned is bounded: old counts fade and the record keeps the newest models', () => {
+  let learned = emptyLearned();
+  const turn = (previous, usage, at) => ({ previous, usage, now: at, requests: 2, lifetimeMs: 1e9 });
+  for (let i = 0; i < 40; i += 1)
+    learned = learnReply(
+      learned,
+      `m${i}`,
+      turn({ prefixTokens: 10, lastAt: i, requests: 0 }, { cache_read_input_tokens: 10 }, i + 1),
+    );
+  assert.equal(Object.keys(learned.models).length, 24);
+  assert.ok(learned.models.m39);
+  assert.equal(learned.models.m0, undefined);
+  let entry = emptyLearned();
+  for (let i = 0; i < 100; i += 1)
+    entry = learnReply(
+      entry,
+      'k',
+      turn({ prefixTokens: 10, lastAt: 0, requests: 0 }, { cache_read_input_tokens: 0 }, 1),
+    );
+  assert.ok(entry.models.k.gap[0][1] < 21, 'counts decay to a bound');
+});
+
+test('a prompt that shrank a little and fully read its cache is a hit, not a miss', () => {
+  const previous = { prefixTokens: 100_000, lastAt: 0, requests: 1 };
+  const reply = { previous, now: 1000, requests: 2, lifetimeMs: 1e9 };
+  // Tool results were trimmed: the prompt is 15% smaller and the reply read all of it.
+  const shrunk = learnReply(emptyLearned(), 'k', {
+    ...reply,
+    usage: { cache_read_input_tokens: 85_000 },
+    tokens: 85_000,
+  });
+  assert.deepEqual(shrunk.models.k.gap[0], [1, 0]);
+  const missed = learnReply(emptyLearned(), 'k', {
+    ...reply,
+    usage: { cache_read_input_tokens: 50_000 },
+    tokens: 100_000,
+  });
+  assert.deepEqual(missed.models.k.gap[0], [0, 1]);
+});
+
+test('what was learned belongs to the model id: any effort and the [1m] suffix share it', () => {
+  const reply = { previous: { prefixTokens: 10, lastAt: 0, requests: 0 }, now: 1, requests: 1, lifetimeMs: 1e9 };
+  const learned = learnReply(emptyLearned(), 'vendor-model[1m]', { ...reply, usage: { cache_read_input_tokens: 10 } });
+  assert.deepEqual(Object.keys(learned.models), ['vendor-model']);
+  assert.ok(native.learnedFor({ learned }, 'vendor-model'));
+  assert.ok(native.learnedFor({ learned }, 'vendor-model[1m]'));
+});
+
+test('an earlier record keyed by id@effort is dropped when read back', () => {
+  const counts = [
+    [1, 0],
+    [0, 0],
+    [0, 0],
+    [0, 0],
+    [0, 0],
+  ];
+  const read = readLearned({
+    models: {
+      'vendor-model@medium': { at: 1, gap: counts, away: counts.slice(0, 4) },
+      'vendor-model': { at: 1, gap: counts, away: counts.slice(0, 4) },
+    },
+  });
+  assert.deepEqual(Object.keys(read.models), ['vendor-model']);
+});
+
+test('a miss on a return counts only while the cache should still be alive, margin included', () => {
+  const cache = { lifetimeMs: 10 * MIN, warmMarginMs: 2 * MIN };
+  const previous = { prefixTokens: 10, lastAt: 0, requests: 0 };
+  const turn = (at) => ({
+    previous,
+    now: at,
+    requests: 3,
+    lifetimeMs: aliveMs(cache),
+    usage: { cache_read_input_tokens: 0 },
+  });
+  assert.equal(learnReply(emptyLearned(), 'k', turn(9 * MIN)).models.k, undefined);
+  assert.ok(learnReply(emptyLearned(), 'k', turn(7 * MIN)).models.k);
+  assert.equal(hitChance({ ...cache, lookbackRequests: null }, undefined, previous, 9 * MIN, 0) < 0.5, true);
 });

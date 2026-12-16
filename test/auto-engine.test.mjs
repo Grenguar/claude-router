@@ -815,7 +815,7 @@ test('context margin and unknown smaller-window guard, for each candidate rather
   }
 });
 
-test('cold-write cap boundary, warm explicit cache exception, and automatic/disabled semantics', () => {
+test('cold-write cap boundary, warm explicit or automatic cache exception, and disabled semantics', () => {
   const base = config();
   for (const mode of ['explicit', 'automatic', 'disabled']) {
     const cfg = config({ a: model(3, 1, { billing: 'credits' }) }, { cache: { ...base.cache, mode } });
@@ -833,7 +833,7 @@ test('cold-write cap boundary, warm explicit cache exception, and automatic/disa
     const { candidates } = targetFor(cfg, 3, 'balanced', {
       facts: facts({ models: { a: { prefixTokens: 1000, lastAt: T0 } } }),
     });
-    assert.equal(candidates[0].eligible, mode === 'explicit', mode);
+    assert.equal(candidates[0].eligible, mode !== 'disabled', mode);
   }
 });
 

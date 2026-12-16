@@ -20,6 +20,7 @@ import {
 import { adviceActivity, autoRoute, liveEvidence, observeAutoFallback } from '../lib/auto-route.mjs';
 import { renderBand, renderRouteLine, switchToast } from '../lib/band.mjs';
 import { cacheLossOf } from '../lib/cache-loss.mjs';
+import { emptyLearned, mergeLearned, readLearned, storedLearned } from '../lib/cache-model.mjs';
 import { ClassifierClient } from '../lib/classifier-client.mjs';
 import { classifierDestination, resolveCredentials } from '../lib/classifier-contract.mjs';
 import {
@@ -180,6 +181,7 @@ import {
   isModelAllowed,
   isNativeFallback,
   isSameModel,
+  learnFromReply,
   nativeFacts,
   observedMove,
   observeResponse,
@@ -230,6 +232,7 @@ import {
   routeSnapshot,
   switchView,
 } from '../lib/view.mjs';
+import { holdWireEffort, wireEffortSupported, wireHoldOf } from '../lib/wire-effort.mjs';
 
 // The engine follows $ only into functions declared in this file, never across an import: every helper that takes $
 // lives here, and the pure parts live in lib/.
@@ -323,7 +326,8 @@ function createRouter(options) {
     // The model of the last main request sent: the one an API error that ends the turn failed on (holdFailedModel).
     lastRequested: /** @type {string | null} */ (null),
     lastServedEffort: /** @type {{model:string, effort:string | number | null} | null} */ (null),
-    firstEffort: /** @type {{turnId:string, effort:string | number | null} | null} */ (null),
+    // The first request of the turn: what it sent, and to which model (holdWireEffort).
+    firstEffort: /** @type {{turnId:string, model:string, effort:string | number | null} | null} */ (null),
     // The latest main turn's id: `StopFailure` carries none, and its failure row belongs to that turn.
     mainTurnId: /** @type {string | null} */ (null),
     // The main turn whose API error held something, and the main turn that completed on an error: the engine raises
@@ -355,6 +359,10 @@ function createRouter(options) {
       null
     ),
     ledgerRefreshDue: false,
+    // What the replies taught about each automatic cache (cache-model.mjs): kept here, read from the store at the start
+    // and written at the end of a turn that learned something (flushLearned). One record for every session.
+    learned: emptyLearned(),
+    learnedDirty: false,
     // The checks of this session's records against the store in progress, by kind (checkOwn), and a fold chain
     // running (foldLater).
     ownChecks: /** @type {Map<string, Promise<void>>} */ (new Map()),
@@ -548,6 +556,7 @@ function traceOp(router, e, cfg, kind, input, selected, messages = null) {
         input.now ?? Date.now(),
         {
           ...input,
+          wireHold: wireHoldFor(router, cfg, e),
           taskProgress: messages ? progressEvidence(messages) : null,
           cursorUsed: Boolean(messages && selected?.historyCursor === messages.length),
         },
@@ -1481,6 +1490,7 @@ async function refreshAfterStart($, router) {
   const { patch, read } = await readLedgers($, router);
   await updateView($, router, { ...patch, holds }).catch(() => {});
   await loadDecisionRecord($, router).catch(() => {});
+  await loadLearned($, router).catch(() => {});
   await pruneDecisionRecords($);
   // One fold chain per process: the lease names a session, and two chains of one session would both pass it.
   if ((await $.session.id()) !== sessionId || router.folding) return;
@@ -1810,8 +1820,8 @@ function openKeySettings($) {
 }
 
 // Whether this session's provider gives each effort its own prompt cache (effortSharesCache in lib/cost.mjs): Amazon
-// Bedrock, Google Cloud, Microsoft Foundry, a custom ANTHROPIC_BASE_URL (it may be a Claude apps gateway) or
-// CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS. A HIPAA configuration is not visible to a Mod. $.env.get takes literal names.
+// Bedrock, Google Cloud, Microsoft Foundry or CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS. A custom ANTHROPIC_BASE_URL does
+// not: real calls through a gateway (2026-12-16) read the cache across efforts as api.anthropic.com does. A HIPAA configuration is not visible to a Mod. $.env.get takes literal names.
 async function effortSplitsCacheOf($) {
   const flags = [
     await $.env.get('CLAUDE_CODE_USE_BEDROCK'),
@@ -1819,7 +1829,7 @@ async function effortSplitsCacheOf($) {
     await $.env.get('CLAUDE_CODE_USE_FOUNDRY'),
     await $.env.get('CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS'),
   ];
-  return flags.some(isSet) || Boolean(await $.env.get('ANTHROPIC_BASE_URL'));
+  return flags.some(isSet);
 }
 
 // The Claude Code profile directory this session runs under.
@@ -1857,6 +1867,11 @@ async function loadNativeConfig($, router) {
         nativePath: path,
         profileLabel: profileLabel(profile, await $.env.get('HOME'), provider),
         effortSplitsCache,
+        // Claude Code states effort per message unless its experimental betas are off, from the build the hold was
+        // measured on (lib/wire-effort.mjs).
+        effortPerMessage:
+          !isSet(await $.env.get('CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS')) &&
+          wireEffortSupported((await $.session.version().catch(() => null))?.version),
       },
       userFile,
       profile,
@@ -1992,7 +2007,7 @@ async function* passMain($, e, next, previous, version, nativeModel, reason, rou
     rememberServedEffort(router, e.turnId, e, response);
     const at = Date.now();
     const cfg = auto ? turn.config : router.config;
-    let observed = observeResponse(cfg, loop, {
+    let observed = observeAndLearn(router, cfg, loop, {
       usage: response.usage,
       requestedModel: e.model,
       effort: e.effort ?? null,
@@ -2451,6 +2466,7 @@ function stepFacts(cfg, router, loop, e, messages, context) {
     effort: e.effort,
     turnId: e.turnId,
     contextTokens: context.tokens,
+    learned: router.learned,
     progress: isProgressOrigin(router.turnOrigins.get(e.turnId)),
   });
 }
@@ -2466,6 +2482,15 @@ async function transcript($) {
 
 // The activity a route runs for, as the view labels it: only activity routing `on` applies one.
 const activityLabel = (cfg, decision) => (cfg.activityRouting === 'on' ? (decision.activity ?? null) : null);
+
+// The step's decision with the effort the request will carry (holdWireEffort), before anything names it.
+function holdStepEffort(router, cfg, e, loop) {
+  return holdWireEffort(loop, wireHoldFor(router, cfg, e));
+}
+
+// The same hold as the trace records it, so replay holds the effort the live step did.
+const wireHoldFor = (router, cfg, e) =>
+  wireHoldOf(cfg, { index: e.index, turnId: e.turnId, first: router.firstEffort });
 
 // A tool continuation whose turn shows stronger work than its route was chosen for moves up once (observedMove). Only
 // tool calls after the last applied review count (`loop.observedFrom`): the review judged the ones before. The
@@ -2494,9 +2519,12 @@ async function moveOnObserved($, router, cfg, loop, e, context, nativeModel) {
     held: heldAsSeen(heldIds(cfg, currentLoop.held, observedHolds, now), currentLoop.resolutions),
     now,
   };
-  const moved = observedMove(cfg, currentLoop, traceInput);
+  const moved = holdStepEffort(router, cfg, e, observedMove(cfg, currentLoop, traceInput));
   if (cfg.routingEngine === 'shadow') traceOp(router, e, cfg, 'observed', traceInput, moved, messages);
   if (moved === currentLoop) return currentLoop;
+  // A move that only raised the effort did not reach the wire (holdStepEffort): nothing changed to announce or price.
+  if (moved.decision.model === currentLoop.decision.model && moved.decision.effort === currentLoop.decision.effort)
+    return currentLoop;
   moved.checkpointPrefix = { count: messages.length, signature: historySignature(messages) };
   addDecision(
     router,
@@ -2558,10 +2586,14 @@ async function reviewMidTurn($, router, cfg, loop, e, { context, nativeModel, av
       now,
     };
     traceInput.held = heldIds(cfg, currentLoop.held, reviewHolds, traceInput.now);
-    const selected =
+    const selected = holdStepEffort(
+      router,
+      cfg,
+      e,
       cfg.routingEngine === 'auto'
         ? autoRoute(cfg, currentLoop, traceInput)
-        : chooseRoute(cfg, currentLoop, traceInput);
+        : chooseRoute(cfg, currentLoop, traceInput),
+    );
     if (cfg.routingEngine === 'shadow') traceOp(router, e, cfg, 'choose', traceInput, selected, messages);
     const previous = loop.decision;
     if (previous && (previous.model !== selected.decision.model || previous.effort !== selected.decision.effort))
@@ -2706,7 +2738,7 @@ async function publishReply(
 async function observeRouted($, router, { turnId, cfg, loop, loopVersion, request, response, nativeModel }) {
   // When the reply arrived: the awaits below can cross midnight or the hour it is kept under.
   const at = Date.now();
-  let observed = observeResponse(cfg, loop, {
+  let observed = observeAndLearn(router, cfg, loop, {
     usage: response.usage,
     requestedModel: request.model,
     effort: request.effort ?? null,
@@ -2787,6 +2819,40 @@ async function observeRouted($, router, { turnId, cfg, loop, loopVersion, reques
           })
         : null,
     });
+}
+
+// observeResponse, and the reply added to what the router has learned about its model's cache. Synchronous, so no reply is lost between
+// the awaits of a turn; the store is written when the turn completes.
+function observeAndLearn(router, cfg, loop, reply) {
+  const observed = observeResponse(cfg, loop, reply);
+  const next = learnFromReply(cfg, router.learned, loop, observed, reply);
+  if (next !== router.learned) {
+    router.learned = next;
+    router.learnedDirty = true;
+  }
+  return observed;
+}
+
+const LEARNED_KEY = 'cache:learned:v1';
+
+// The record read at the start, from a timer: a model's counts from other sessions count from the first turn.
+async function loadLearned($, router) {
+  const stored = readLearned(await $.store.get(LEARNED_KEY));
+  router.learned = mergeLearned(stored, router.learned);
+}
+
+// Written when a turn that learned something completes, not per reply: one read and one write for the turn. Another
+// session's newer counts for a model win, so a model two sessions share keeps the newer reading.
+async function flushLearned($, router) {
+  if (!router.learnedDirty) return;
+  router.learnedDirty = false;
+  try {
+    const stored = readLearned(await $.store.get(LEARNED_KEY));
+    router.learned = mergeLearned(router.learned, stored);
+    await $.store.set(LEARNED_KEY, storedLearned(router.learned));
+  } catch {
+    // The counts stay in memory; the next turn that learns something writes them again.
+  }
 }
 
 // The main conversation's prompt-cache lifetime by Claude Code's rule (sessionCacheTtl), or null when a reading
@@ -4394,9 +4460,12 @@ async function continueMain($, router, cfg, prior, e, context, nativeModel, avai
     traceInput.facts = facts;
     traceInput.effortOverride = loop.decision.effortOverride;
     traceInput.engineModel = e.model;
-    loop = effortRoute(cfg, loop, traceInput);
+    loop = holdStepEffort(router, cfg, e, effortRoute(cfg, loop, traceInput));
   } else
-    loop =
+    loop = holdStepEffort(
+      router,
+      cfg,
+      e,
       cfg.routingEngine === 'auto'
         ? await continueAuto($, router, cfg, loop, e, context, {
             ...traceInput,
@@ -4404,7 +4473,8 @@ async function continueMain($, router, cfg, prior, e, context, nativeModel, avai
               assessment.evidence = value;
             },
           })
-        : continueRoute(cfg, loop, traceInput);
+        : continueRoute(cfg, loop, traceInput),
+    );
   await traceContinuation($, router, cfg, loop, e, traceInput, effortMessages);
   await updateView($, router, {
     ...continuationView(cfg, loop.decision, context),
@@ -5064,6 +5134,7 @@ async function completeTurn($, router, e) {
     await placeRouteLine($, router, e, turn);
     if (turn) await recordFinishedTurn($, router, turn, e.isAborted).catch(() => {});
     if (router.turnUsage.has(e.turnId)) await flushUsage($, router, e.turnId, turn?.switched ?? null);
+    await flushLearned($, router);
   } finally {
     // The turn's rows leave it even when its bookkeeping failed, so none stay pending for the rest of the session.
     router.completing.delete(e.turnId);
@@ -5199,7 +5270,8 @@ export function register(on, options) {
       // An unobserved pass-through must not leave an older reply available for an effort command.
       if (!e.agentId) {
         router.lastServedEffort = null;
-        if (request.index === 0) router.firstEffort = { turnId: e.turnId, effort: request.effort ?? null };
+        if (request.index === 0)
+          router.firstEffort = { turnId: e.turnId, model: request.model, effort: request.effort ?? null };
       }
       return yield* next(request);
     };
