@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- The Usage tab has a **Cache writes** section: what the period's cache writes cost, by cause (new context, first request on a model, return beyond the lookback window, return after the cache lifetime, compaction, effort change, unexplained), and for each model its share of input read from the cache and how many replies hit it. It counts replies from this release on.
+- The Usage tab has a **Cache writes** section: what the period's cache writes cost beyond a cache read of the same tokens (what a hit would have saved), by cause (new context, first request on a model, return beyond the lookback window, return after the cache lifetime, compaction, effort change, unexplained), and for each model how many replies hit the cache and the share of its read and written tokens that were reads. A reply served by another model than the one Router chose is not given a cause. It counts replies from this release on.
 - Router no longer treats a Claude cache as warm for five minutes in every session. On a Claude subscription the main conversation's cache lasts an hour, so a model you left eight minutes ago still counts as warm. After more than six requests on other models Router counts the cache as lost, because Claude no longer finds it, even within its lifetime. Models with an automatic cache, such as DeepSeek, are not limited this way.
 
 ## 1.41.0 (2026-12-15)

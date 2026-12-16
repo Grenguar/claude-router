@@ -124,7 +124,7 @@ test('a routed reply that wrote to the cache is kept by cause and model, priced 
   assert.deepEqual(cache.causes.first.slice(0, 2), [1, 200]);
   assert.ok(Math.abs(cache.causes.first[2] - write) < 1e-9);
   assert.deepEqual(cache.models['claude-haiku-5-5'].slice(0, 3), [2, 2, 400]);
-  assert.equal(cache.models['claude-haiku-5-5'][4], 800);
+  assert.equal(cache.models['claude-haiku-5-5'][4], 1600);
 });
 
 test('after a /model change the session stays against the model each reply ran against, and What if prices every model', async () => {
