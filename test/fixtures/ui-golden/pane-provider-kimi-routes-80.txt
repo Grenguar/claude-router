@@ -183,7 +183,7 @@ Box flexDirection="column"
   Text
     " "
   Text dimColor=true
-    "Automatic prefix cache: hits are observed; lifetime and sharing across efforts are unknown. No cache-write premium."
+    "Automatic prefix cache: Router learns its hits from the replies; sharing across efforts is unknown. No cache-write premium."
   Text color="warning"
     "! low and medium run the same model and effort: that step changes nothing"
   Button hotkey="r" key="reset-routes" label="Inherit tiers"

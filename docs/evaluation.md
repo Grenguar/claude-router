@@ -1,6 +1,8 @@
 # Evaluation
 
-Router has no measured result for savings or answer quality. This page lists the checks that exist, what each one shows, and what it cannot show. It also explains how to export traces and replay them offline.
+This page lists the checks that exist, what each one shows, and what it cannot show. It also explains how to export traces and replay them offline.
+
+The [coding agent routing report](reports/routing-benchmark.md) compares costs and test results for a Go ledger. The trials do not isolate the effect of routing on cost or quality.
 
 ## What is measured
 
@@ -11,6 +13,7 @@ Router has no measured result for savings or answer quality. This page lists the
 | Would Auto choose differently from Table?   | [Shadow rows](#shadow-agreement) and [replay](#traces-and-replay)            | One-step disagreement, conditional price ranges    | Quality, savings, a real Auto session              |
 | Does a provider accept the routed requests? | [Provider checks](#provider-checks) and the [evidence index](../experiments/mod-router/README.md) | Request shapes and usage counters on small synthetic prompts | Cache hit rate, repository quality, savings |
 | Do subagent moves pay off?                  | [Subagent routing](#subagent-routing) counts in the pane                     | Counts and list-price comparisons                  | Quality. No result over time exists                |
+| Which routes passed the hard tasks? | [Go ledger experiments](reports/routing-benchmark.md#stage-4-hard-tasks-in-a-long-session) | Results for two hard tasks and the cost of each session | A general quality advantage or measured savings |
 | Is Auto as good as Table?                   | Nothing. A [harness](#benchmark-harness) and a [plan](plans/paired-benchmark.md) exist | Nothing                                            | The plan has not run and is not authorized         |
 | Did the first gateway save money?           | [Historical gateway experiment](#historical-gateway-experiment)              | One developer, 26 sessions, list prices            | Anything about the native Mod                      |
 

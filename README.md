@@ -86,7 +86,7 @@ _Usage: estimated cost against no routing for the same tokens. Sample data, not 
 </tr>
 </table>
 
-Costs are list-price estimates. This project has no measured result for savings or answer quality. See [Evaluation](docs/evaluation.md).
+Costs are list-price estimates. The [coding agent routing report](docs/reports/routing-benchmark.md) compares costs and test results for one project. It does not establish savings. See [Evaluation](docs/evaluation.md).
 
 ## Control it
 
