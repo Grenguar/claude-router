@@ -8,6 +8,11 @@ import { HOOKS, installGitHooks } from '../scripts/install-git-hooks.mjs';
 
 const ROOT = new URL('../', import.meta.url);
 
+// Pre-push runs this file, and a git hook exports GIT_DIR, which beats `git -C`: the temporary repository's
+// `git init` and `core.hooksPath` would then go to the repository being pushed and mark it bare.
+for (const name of execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' }).split('\n'))
+  if (name) delete process.env[name];
+
 test('setup installs the hooks with the install script, not by pointing git at the tracked hooks directory', () => {
   const { setup } = JSON.parse(readFileSync(new URL('package.json', ROOT), 'utf8')).scripts;
   assert.doesNotMatch(setup, /core\.hooksPath/);
