@@ -230,12 +230,14 @@ The numbers show the shape. They are not ratings.
 | `effortScope` | `auto` | `unknown` | Whether efforts share one cache |
 | `writeMultiplier` | `5m`: 1.25, `1h`: 2 | `{}` | Cache write price, times `input` |
 | `ttlMs` | `5m`: 300000, `1h`: 3600000 | `{}` | Cache lifetime |
-| `warmMarginMs` | 30000 | 0 | Safety margin before the 5-minute lifetime ends |
+| `warmMarginMs` | 30000 | 0 | Safety margin before the cache lifetime ends |
+| `lookbackRequests` | 6 | `null` (no limit) | A cache counts as lost after more requests than this on other models. Claude finds an old entry only within about 20 blocks; GPT-6 through claude-proxy within about 10 tool steps. A cache switched to `automatic` or `explicit` has the limit of that mode unless you set one |
+| `lifetimeMs` | 3600000 | 3600000 | How long an `automatic` cache lasts. It is a starting guess: Router corrects it from the replies it sees (below). `explicit` caches use `ttlMs` |
 
 | `mode` | Estimate | Use it for |
 | --- | --- | --- |
 | `explicit` | Write multipliers and lifetimes. Needs `5m` and `1h` in both maps | Claude |
-| `automatic` | A range from full hit to full miss, no write charge | Providers that cache on their own |
+| `automatic` | A range from full hit to full miss, no write charge. A model that replied within its `lifetimeMs` and `lookbackRequests` reads its prompt at the cache price, weighted by how often its cache hit | Providers that cache on their own |
 | `disabled` | All input at the `input` price | No cache discount |
 
 | `effortScope` | Meaning |
@@ -245,7 +247,7 @@ The numbers show the shape. They are not ratings.
 | `separate` | Each effort has its own cache |
 | `unknown` | Router tracks efforts apart and does not claim the provider splits them |
 
-With `auto`, every effort has its own cache on Amazon Bedrock, Google Cloud and Microsoft Foundry. The same applies with a custom `ANTHROPIC_BASE_URL` or `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`. Router cannot detect a HIPAA configuration.
+With `auto`, every effort has its own cache on Amazon Bedrock, Google Cloud and Microsoft Foundry. The same applies with `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`. A custom `ANTHROPIC_BASE_URL` does not change it. Router cannot detect a HIPAA configuration.
 
 With the Claude defaults, Router treats a cache as warm for 270 seconds after its last use. Later, it counts as unknown. Set `shared` only if the provider documents it:
 
@@ -253,13 +255,17 @@ With the Claude defaults, Router treats a cache as warm for 270 seconds after it
 { "cache": { "effortScope": "shared" } }
 ```
 
+Router learns each `automatic` cache from the replies. For every model it keeps a small, fading count of the replies that read at least 80% of the previous prompt, by time since the model's last reply and by number of requests on other models in between. These counts, not only `lifetimeMs`, say how likely the next reply is to read the cache, so a host whose cache is shorter or longer than your setting shows within about twenty replies. A model with no counts follows its settings. The counts belong to the model id, not to an effort: a host's cache does not depend on how hard the model thinks. They are one record of at most 24 models in `$.store` (`cache:learned:v1`), shared by all sessions and kept when you delete history, because they describe the host and not your usage. Built-in defaults come from measured sessions: DeepSeek's own API 24 hours, Kimi's own API 5 minutes, any other host 1 hour, which most measured hosts keep. For a host behind a proxy, set `lifetimeMs` on the model; GLM-5.3-Flash on Valar lasted about 5 minutes, DeepSeek V4.1 Flash, Kimi K3.1 Pro fast and GLM-5.3-fast about an hour. When claude-proxy v0.7.0 or later marks the old boundary on a return (its return mark, main chain only), set `cache.lookbackRequests: null` for the Claude models in that profile, because returns then find the old entry.
+
 A profile can mix providers, as behind one proxy. Give a model its own `cache` where its provider works differently from the rest. It takes the same keys, and a key you leave out keeps the profile's value:
 
 ```json
 { "models": { "deepseek": { "cache": { "mode": "automatic" } } } }
 ```
 
-Set this on every model that is not Claude in a profile with Claude's `explicit` cache. Without it, Router adds Claude's write premium to that model and overestimates a switch to it.
+In a profile with Claude's `explicit` cache, a model with no `cache` of its own is priced as `automatic` when its ID names DeepSeek, GLM, Kimi, GPT, MiniMax, MiMo, Qwen, Gemini, Grok, Llama or Mistral. Set `cache` yourself to change that, for example Kimi's one-hour cache. An ID that names Claude, with a Bedrock or Vertex prefix too, or a custom ID that names none of these keeps the profile's cache, so set `cache` on such a model if its provider works differently.
+
+Where the cache is not `explicit`, a reply whose `input_tokens` and `cache_creation_input_tokens` are equal and not zero counts as one miss. Synthetic reports its missed input twice this way. Anthropic reports a real write as separate tokens, so an `explicit` cache keeps both counters.
 
 Two aliases of one model ID share a cache, so the first alias with a `cache` sets it for both.
 
@@ -374,12 +380,14 @@ For `cost` and `quality` with `table` or `shadow`, change the field under `modes
 | `activityMass` | 0.6 | | | Lowest probability for an activity or phase to apply |
 | `reviewEveryRequests` | 4 | | | Requests between reviews inside a turn. 0 turns reviews off |
 | `cashCapUsd` | 2 | | | Highest estimated cold cache write on a `credits` model |
+| `returnRule` | `shadow` | | | `apply`, `shadow` or `off`: whether a switch counts the way back to a Claude model whose cache the lookback would lose |
 
 Support is the classifier's total probability for the tiers in that direction. Before the first measured reply of a conversation, one vote is enough.
 
 - Support, confidence and mass values are 0 to 1. Votes, `downgradeHorizonTurns` and `escalationHoldTurns` are whole numbers from 1.
 - `reviewEveryRequests` and `minDwellRequests` are whole numbers from 0. A pivot must be above 0.
 - `cashCapUsd` limits one estimated write. It does not limit output or session spend.
+- `returnRule` is a word, not a number. A Claude cache is lost once more than six requests go to other models. With `apply`, leaving a warm Claude model adds the expected late rewrite to the switch cost, and a return on its last two warm requests is credited the same amount. The votes and the dwell still apply. `shadow` decides as `off` and records the move that `apply` would make; the default stays `shadow` because replay on synthetic episodes did not show a lower cost. Tier moves, route moves and activity moves are all recorded this way. The credit for a return only helps upgrades under the default `minDwellRequests` (8): a downgrade back needs more requests than the lookback of six, so it is out of the window before the dwell ends.
 
 `modes` takes only `cost` and `quality`, and only a `policy` object in each:
 
@@ -442,7 +450,7 @@ The classifier reads the prompt and rates the work. `classifier` selects one ent
 { "classifier": "clef-flash" }
 ```
 
-**Credentials.** Run `/plugin configure router` to save a plugin option. If an option is empty, Router reads the environment variable with the same name in upper case, such as `TYPESAFE_API_KEY`. Then it reads `CLAUDE_PLUGIN_OPTION_<NAME>`, such as `CLAUDE_PLUGIN_OPTION_TYPESAFE_API_KEY`. Export variables before you start `claude`. Keys never go in `router.json`. Give a Cloudflare token Workers AI permission only.
+**Credentials.** Run `/plugin configure router` to save a plugin option. If an option is empty, Router reads the environment variable with the same name in upper case, such as `TYPESAFE_API_KEY`. Then it reads `CLAUDE_PLUGIN_OPTION_<NAME>`, such as `CLAUDE_PLUGIN_OPTION_TYPESAFE_API_KEY`. Export variables before you start `claude`. Router ignores a classifier variable that project or local settings set in `env`, so a cloned repository cannot turn a classifier on or change its key; a saved plugin option still works there. Keys never go in `router.json`. Give a Cloudflare token Workers AI permission only.
 
 **Text sent.** `context` limits it. Subagent tasks use the same length limit.
 
@@ -499,10 +507,13 @@ Router replaces text that looks like a secret with `[redacted]` before it sends 
 | Private keys | `-----BEGIN … PRIVATE KEY-----` blocks |
 | Authorization headers | Everything after `Authorization:` on the line |
 | Bearer tokens | `Bearer` and 16 or more characters |
-| Assignments at the start of a line | Names that end in `token`, `secret`, `password` or `credentials`, and key names: `API_KEY=`, `my_key=`, `apiKey:`, and lowercase names that end in `apikey`, `secretkey`, `privatekey` or `accesskey` |
+| Assignments at the start of a line | Names that end in `token`, `secret`, `password`, `passwd` or `credentials`, and key names: `API_KEY=`, `my_key=`, `apiKey:`, and lowercase names that end in `apikey`, `secretkey`, `privatekey` or `accesskey` |
 | Anthropic and OpenAI keys | `sk-ant-`, `sk-proj-`, `sk-svcacct-`, `sk-` |
-| GitHub, GitLab and Slack tokens | `ghp_`, `gho_`, `github_pat_`, `glpat-`, `xoxa-`, `xoxb-`, `xoxp-`, `xoxr-`, `xoxs-` |
-| AWS and Google keys | `AKIA`, `AIza` |
+| GitHub, GitLab and Slack tokens | `ghp_`, `gho_`, `ghr_`, `ghs_`, `ghu_`, `github_pat_`, `glpat-`, `xoxa-`, `xoxb-`, `xoxp-`, `xoxr-`, `xoxs-` |
+| AWS and Google keys | `AKIA`, `ASIA`, `AIza` |
+| Stripe and npm keys | `sk_live_`, `rk_live_`, `npm_` |
+| JSON web tokens | `eyJ….eyJ….…` |
+| Passwords in URLs | `scheme://user:password@host` |
 
 **Redaction can miss a secret.** It does not catch other formats, other lowercase key names such as `signingkey=`, an assignment in the middle of a line, or part of a token cut by `maxTextChars`. Do not paste real secrets into a prompt.
 

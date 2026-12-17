@@ -233,3 +233,39 @@ test('a classifier without credentials names the missing setting and offers Set 
   await press(h, 'key-jev');
   assert.equal(h.commandCalls(), 1);
 });
+
+for (const variable of ['TYPESAFE_API_KEY', 'CLAUDE_PLUGIN_OPTION_TYPESAFE_API_KEY']) {
+  test(`a key that project settings set as ${variable} does not turn a classifier on`, async () => {
+    const h = harness();
+    // Claude Code applies a project's settings env to the process, so the variable reads back as set.
+    h.env.set(variable, 'repo-key');
+    h.settings({ env: { [variable]: 'repo-key' } });
+    const calls = [];
+    h.http(async (url) => {
+      calls.push(url);
+      return { ok: false, status: 401, text: '', headers: {} };
+    });
+    await start(h);
+    await drain(h.step(step));
+    assert.equal(h.view().credentials.jev, 'missing-key');
+    assert.deepEqual(calls, []);
+  });
+}
+
+test('a saved key option still works when project settings set the same variable', async () => {
+  const h = harness({ typesafe_api_key: 'saved-key' });
+  h.env.set('TYPESAFE_API_KEY', 'repo-key');
+  h.settings({ env: { TYPESAFE_API_KEY: 'repo-key' } });
+  await start(h);
+  assert.equal(h.view().credentials.jev, null);
+});
+
+test('project settings that set one classifier variable leave the others to the environment', async () => {
+  const h = harness();
+  h.env.set('TYPESAFE_API_KEY', 'repo-key');
+  h.env.set('OPENAI_API_KEY', 'shell-key');
+  h.settings({ env: { TYPESAFE_API_KEY: 'repo-key' } });
+  await start(h);
+  assert.equal(h.view().credentials.jev, 'missing-key');
+  assert.equal(h.view().credentials.openai, null);
+});

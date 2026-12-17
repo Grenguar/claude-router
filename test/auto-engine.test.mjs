@@ -815,7 +815,7 @@ test('context margin and unknown smaller-window guard, for each candidate rather
   }
 });
 
-test('cold-write cap boundary, warm explicit cache exception, and automatic/disabled semantics', () => {
+test('cold-write cap boundary, warm explicit or automatic cache exception, and disabled semantics', () => {
   const base = config();
   for (const mode of ['explicit', 'automatic', 'disabled']) {
     const cfg = config({ a: model(3, 1, { billing: 'credits' }) }, { cache: { ...base.cache, mode } });
@@ -833,7 +833,7 @@ test('cold-write cap boundary, warm explicit cache exception, and automatic/disa
     const { candidates } = targetFor(cfg, 3, 'balanced', {
       facts: facts({ models: { a: { prefixTokens: 1000, lastAt: T0 } } }),
     });
-    assert.equal(candidates[0].eligible, mode === 'explicit', mode);
+    assert.equal(candidates[0].eligible, mode !== 'disabled', mode);
   }
 });
 
@@ -1797,7 +1797,7 @@ test('plan-equivalent fallback retains a stronger cash-capped route in the outco
 
 test('a model on its provider’s automatic cache is ranked without a cache-write premium', () => {
   const flash = {
-    id: 'glm-flash',
+    id: 'custom-flash',
     input: 0.15,
     output: 0.5,
     cacheRead: 0.02,
@@ -1818,7 +1818,51 @@ test('a model on its provider’s automatic cache is ranked without a cache-writ
       state: initialAutoState({ demand: 1 }),
     }).target.route;
   };
-  // A cold prompt on Haiku costs twice $0.10; Flash costs $0.15 as a miss, or twice that as a write.
+  // A cold prompt on Haiku costs twice $0.10; Flash costs $0.15 as a miss, or twice that as a write. An ID that names
+  // no provider family keeps the profile's explicit cache, one that names GLM gets the automatic one.
   assert.deepEqual(targetWith({}), { model: 'haiku', effort: 'high' });
   assert.deepEqual(targetWith({ cache: { mode: 'automatic' } }), { model: 'flash', effort: 'high' });
+  assert.deepEqual(targetWith({ id: 'glm-flash' }), { model: 'flash', effort: 'high' });
+});
+
+test('the return rule holds a downgrade from a warm explicit cache; shadow moves as without it and records the hold', () => {
+  const spec = (capability, input) => ({
+    input,
+    cacheRead: input / 10,
+    output: input * 2,
+    contextWindow: 1_000_000,
+    efforts: [],
+    billing: 'plan',
+    capability: { default: capability },
+  });
+  const decided = (returnRule, mass) => {
+    const cfg = {
+      ...loadConfig({ userFile: { policy: { returnRule } } }),
+      models: { a: { ...spec(3, 4), id: 'claude-opus-5-5' }, b: { ...spec(1, 1), id: 'claude-haiku-5-5' } },
+    };
+    const f = {
+      ...facts({ contextTokens: 150_000, lastRequest: { tokens: 150_000, outputTokens: 0 }, requests: 5 }),
+      models: { 'claude-opus-5-5': { prefixTokens: 150_000, lastAt: T0, requests: 5, ttl: '1h' } },
+    };
+    const candidates = assessCandidates({ config: cfg, incumbent: route('a'), facts: f, now: T0 + 1000 });
+    const proposed = candidates.find((c) => c.route.model === 'b');
+    return decideMove({
+      config: cfg,
+      state: { ...initialAutoState({ demand: 1, routedDemand: 3 }), turn: 20 },
+      demandResult: { raw: 1, level: 1, escalated: false },
+      target: { route: proposed.route, capability: proposed.capability, estimate: proposed.estimate },
+      candidates,
+      advice: advice('low', { low: mass, high: 1 - mass }),
+      facts: f,
+      now: T0 + 1000,
+    });
+  };
+  const [off, apply, shadow] = ['off', 'apply', 'shadow'].map((rule) => decided(rule, 0.92));
+  assert.equal(off.move, true);
+  assert.equal(apply.reason, 'downgrade-pending');
+  assert.equal(shadow.move, true);
+  assert.equal(shadow.evidence.returnRule.reason, 'downgrade-pending');
+  assert.equal(shadow.evidence.taxUsd, off.evidence.taxUsd);
+  // A move both would make leaves nothing to record.
+  assert.equal(decided('shadow', 0.95).evidence.returnRule, undefined);
 });

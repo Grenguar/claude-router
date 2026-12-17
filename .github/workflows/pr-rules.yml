@@ -33,5 +33,9 @@ jobs:
       - name: Check changelog and version
         env:
           PR_BRANCH: ${{ github.head_ref }}
+          PR_FROM_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-        run: node scripts/check-pr.mjs HEAD^1
+        # The base branch's copy of the rules, so a pull request cannot edit the check that judges it.
+        run: |
+          git show HEAD^1:scripts/check-pr.mjs > "$RUNNER_TEMP/check-pr.mjs"
+          node "$RUNNER_TEMP/check-pr.mjs" HEAD^1

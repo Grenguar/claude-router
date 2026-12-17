@@ -12,7 +12,8 @@
       "tools/*.json",
       ".claude-plugin/*.json",
       "hooks/*.json",
-      "hooks/*.mjs"
+      "hooks/*.mjs",
+      "experiments/cache-economics/*.mjs"
     ]
   },
   "formatter": {

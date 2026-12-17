@@ -529,6 +529,7 @@ test('small recorded chain starts once and evolves table state through requests,
         effort: event.effort,
         stopReason: event.stopReason,
         now: event.at,
+        ttl: event.ttl,
       });
   }
   assert.equal(requests, 3);

@@ -19,7 +19,7 @@ export function unreleased(changelog) {
 }
 
 /**
- * @param {{ files: string[], branch: string, labels: string[],
+ * @param {{ files: string[], branch: string, fromFork: boolean, labels: string[],
  *   base: { changelog: string, versions: (string | undefined)[] },
  *   head: { changelog: string, versions: (string | undefined)[] } }} pr
  * @returns {string[]} one sentence per broken rule
@@ -27,7 +27,8 @@ export function unreleased(changelog) {
 export function problems(pr) {
   // A release branch moves Unreleased into a dated section and sets the version; release.yml checks both at tag time.
   // A bot branch (prices.yml's bot/prices) cannot write a line in the user's words; its PR is reviewed by hand.
-  if (pr.branch.startsWith('release/') || pr.branch.startsWith('bot/')) return [];
+  // Only this repository's own branches: a fork picks its branch name, so `release/x` there must not skip the rules.
+  if (!pr.fromFork && (pr.branch.startsWith('release/') || pr.branch.startsWith('bot/'))) return [];
   const found = [];
   const before = new Set(unreleased(pr.base.changelog));
   const added = unreleased(pr.head.changelog).filter((line) => !before.has(line));
@@ -56,6 +57,7 @@ export function main(args) {
   const found = problems({
     files: git('diff', '--name-only', `${base}...HEAD`).split('\n').filter(Boolean),
     branch: process.env.PR_BRANCH || git('rev-parse', '--abbrev-ref', 'HEAD').trim(),
+    fromFork: process.env.PR_FROM_FORK === 'true',
     labels: JSON.parse(process.env.PR_LABELS || '[]'),
     base: side(base),
     head: side('HEAD'),

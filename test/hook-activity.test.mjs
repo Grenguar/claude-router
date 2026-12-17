@@ -2,8 +2,27 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readUsage, summarize } from '../lib/usage.mjs';
-import { answering, band, CONFIG, drain, harness, JEV_KEY, start, step, switchModel, texts } from './harness.mjs';
+import {
+  answering,
+  band,
+  harness as baseHarness,
+  CONFIG,
+  drain,
+  JEV_KEY,
+  start,
+  step,
+  switchModel,
+  texts,
+} from './harness.mjs';
 import { assistant, jevResponse, savedCounts, savedStats, sessionOf, toolResult, user } from './helpers.mjs';
+
+// These tests follow a route's moves inside a turn, effort included: a session where Claude Code sends each step's
+// effort. With the experimental betas on, a 5.x Claude model keeps the turn's first effort (hook-wire-effort.test.mjs).
+const harness = (...args) => {
+  const h = baseHarness(...args);
+  void h.$.env.set('CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS', '1');
+  return h;
+};
 
 const LOW = { micro: 0, low: 0.95, medium: 0.05, high: 0, uncertain: 0 };
 
