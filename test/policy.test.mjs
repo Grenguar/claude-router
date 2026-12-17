@@ -520,3 +520,32 @@ test('fitTier looks down, then to the largest window, when no higher route fits'
   assert.equal(fitTier(cfg, 'high', 500_000), 'low');
   assert.equal(fitTier(cfg, 'micro', 5_000_000), 'low');
 });
+
+test('the return rule in shadow decides as without it and records the tier that applying it would pick', () => {
+  // Leaving a warm Opus at 150k tokens risks a late rewrite: with the rule, a downgrade at mass 0.91 stops at medium.
+  const asked = (returnRule) =>
+    decide({
+      config: loadConfig({ userFile: { policy: { returnRule, downgradeVotes: 1 } } }),
+      facts: {
+        ...facts({ lastRoute: 'high', tokens: 150_000, servedBy: 'claude-opus-5-5' }),
+        requests: 5,
+      },
+      advice: advice('low', { low: 0.91, high: 0.09 }),
+      state: initialState(),
+      baseline: 'low',
+      now: NOW,
+    });
+  const [off, apply, shadow] = ['off', 'apply', 'shadow'].map(asked);
+  assert.equal(off.tier, 'low');
+  assert.equal(apply.tier, 'medium');
+  assert.equal(shadow.tier, off.tier);
+  assert.equal(shadow.reason, off.reason);
+  assert.deepEqual(shadow.estimate.returnRule, { tier: 'medium', reason: 'downgrade' });
+  assert.equal(off.estimate.returnRule, undefined);
+});
+
+test('returnRule accepts apply, shadow and off, and a setting error names the setting', () => {
+  for (const returnRule of ['apply', 'shadow', 'off']) loadConfig({ userFile: { policy: { returnRule } } });
+  assert.equal(loadConfig({}).policy.returnRule, 'shadow');
+  assert.throws(() => loadConfig({ userFile: { policy: { returnRule: 'sometimes' } } }), /returnRule must be one of/);
+});

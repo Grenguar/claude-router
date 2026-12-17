@@ -174,6 +174,7 @@ Each doc has one reader and owns its facts. Update the owner and link to it from
 | [Auto engine](docs/auto-engine.md) | The algorithm of the `auto` engine |
 | [Evaluation](docs/evaluation.md) | What is measured, traces and replay |
 | [Recorded evidence](experiments/mod-router/README.md) | Probe and acceptance results |
+| [Cache economics](experiments/cache-economics/README.md) | Measure cache hits, returns and TTL cost on your own transcripts |
 | [Plans](docs/plans) | Open work only. Delete a plan when its work ships |
 | [Backlog](docs/backlog) | Deferred bugs and ideas, one file each ([format](#backlog)) |
 | [Changelog](CHANGELOG.md) | User-visible changes by version |

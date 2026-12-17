@@ -16,6 +16,14 @@ for (const [name, token] of [
   ['a Slack token', `xoxb-${'0'.repeat(10)}-${'0'.repeat(10)}-${'x'.repeat(24)}`],
   ['an AWS access key ID', `AKIA${'X'.repeat(16)}`],
   ['a Google API key', `AIza${'x'.repeat(35)}`],
+  ['a GitHub app installation token', `ghs_${'x'.repeat(36)}`],
+  ['a GitHub user-to-server token', `ghu_${'x'.repeat(36)}`],
+  ['a GitHub refresh token', `ghr_${'x'.repeat(36)}`],
+  ['a Stripe live secret key', `sk_live_${'x'.repeat(24)}`],
+  ['a Stripe restricted key', `rk_live_${'x'.repeat(24)}`],
+  ['an npm token', `npm_${'x'.repeat(36)}`],
+  ['an AWS temporary access key ID', `ASIA${'X'.repeat(16)}`],
+  ['a JSON web token', `eyJ${'x'.repeat(20)}.eyJ${'y'.repeat(20)}.${'z'.repeat(20)}`],
 ]) {
   test(`redacts ${name} without consuming punctuation`, () => {
     assert.equal(redactSecrets(`Check (${token}), then retry.`), 'Check ([redacted]), then retry.');
@@ -59,6 +67,9 @@ for (const [input, expected] of [
   ['EXAMPLE_SECRET=nope', 'EXAMPLE_SECRET=[redacted]'],
   ['PASSWORD=nope', 'PASSWORD=[redacted]'],
   ['EXAMPLE_CREDENTIALS: nope', 'EXAMPLE_CREDENTIALS: [redacted]'],
+  ['DB_PASSWD=nope', 'DB_PASSWD=[redacted]'],
+  ['Connect to postgres://app:fake-pass@db:5432/app now', 'Connect to postgres://app:[redacted]@db:5432/app now'],
+  ['git clone https://user:fake-token@example.test/r.git', 'git clone https://user:[redacted]@example.test/r.git'],
 ]) {
   test(`redacts the value in ${expected.replace('[redacted]', '…')}`, () => {
     assert.equal(redactSecrets(input), expected);
@@ -114,6 +125,9 @@ test('leaves ordinary words, hashes, UUIDs, base64 image names, and short prefix
     '123e4567-e89b-12d3-a456-426614174000',
     'aW1hZ2UtbmFtZS5wbmc=.png',
     'sk-short ghp_short gho_short github_pat_short glpat-short xoxb-short AKIAshort AIzashort',
+    'ghs_short sk_live_short npm_short ASIAshort eyJshort.eyJshort.x',
+    'postgres://localhost:5432/app https://example.test:8443/path user@example.test',
+    'PWD=/home/me',
   ].join('\n');
   assert.equal(redactSecrets(text), text);
 });

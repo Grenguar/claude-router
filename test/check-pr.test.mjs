@@ -6,9 +6,17 @@ const RELEASED = '## 1.0.0 (2026-01-01)\n\n- Old line.\n';
 const log = (...lines) => `# Changelog\n\n## Unreleased\n\n${lines.map((l) => `- ${l}\n`).join('')}\n${RELEASED}`;
 const VERSIONS = ['1.0.0', '1.0.0'];
 
-const pr = ({ files = ['lib/route.mjs'], branch = 'fix/x', labels = [], base = {}, head = {} } = {}) => ({
+const pr = ({
+  files = ['lib/route.mjs'],
+  branch = 'fix/x',
+  fromFork = false,
+  labels = [],
+  base = {},
+  head = {},
+} = {}) => ({
   files,
   branch,
+  fromFork,
   labels,
   base: { changelog: log(), versions: VERSIONS, ...base },
   head: { changelog: log('Fixed a route.'), versions: VERSIONS, ...head },
@@ -65,6 +73,13 @@ test('a release branch may set the version and empty Unreleased', () => {
 test('the price bot branch passes without a CHANGELOG line, so its weekly PR is not blocked', () => {
   assert.deepEqual(problems(pr({ branch: 'bot/prices', files: ['lib/prices.mjs'], head: { changelog: log() } })), []);
 });
+
+for (const branch of ['release/1.1.0', 'bot/prices']) {
+  test(`a fork branch named ${branch} gets the rules of any other branch`, () => {
+    const found = problems(pr({ branch, fromFork: true, head: { changelog: log(), versions: ['1.1.0', '1.1.0'] } }));
+    assert.equal(found.length, 3);
+  });
+}
 
 test('unreleased stops at the next section and drops blank lines', () => {
   assert.deepEqual(unreleased(log('One.', 'Two.')), ['- One.', '- Two.']);

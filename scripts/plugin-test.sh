@@ -22,3 +22,5 @@ echo "plugin-test: router"
 claude plugin test "$stage"
 echo "plugin-test: experiments/mod-router"
 claude plugin test experiments/mod-router
+echo "plugin-test: experiments/fork-effort-check/mod"
+claude plugin test experiments/fork-effort-check/mod

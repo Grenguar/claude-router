@@ -17,7 +17,7 @@ const { routeDraftOf } = await import('../lib/ui/model/draft.mjs');
 const { emptySubagentStore, recordAgent, spawnRecord } = await import('../lib/subagents.mjs');
 const { BAND_STATES, CLAUDE, ROUTED, SESSION_RECORDS } = await import('./band-states.mjs');
 const { ELEMENTS, goldenText, quiet } = await import('./harness.mjs');
-const { at, NOW, OTHER, reply, SESSION, STORE } = await import('./usage-fixtures.mjs');
+const { at, CACHE_SESSION, NOW, OTHER, reply, SESSION, STORE } = await import('./usage-fixtures.mjs');
 const { emptyUsage, recordUsage } = await import('../lib/usage.mjs');
 
 const GOLDEN = new URL('./fixtures/ui-golden/', import.meta.url);
@@ -326,6 +326,13 @@ for (const tab of TABS)
       golden(`pane-${tab}-bare-${columns}`, pane(DEFAULTS, { ...BARE, tab }, null, columns));
     });
   }
+
+// The Usage tab with cache records: the writes by cause and each model's reads.
+for (const columns of [60, 100])
+  test(`pane usage with cache writes at ${columns} columns`, () => {
+    const view = { ...RICH, tab: 'usage', usageSession: CACHE_SESSION, usageStore: CACHE_SESSION };
+    golden(`pane-usage-cache-${columns}`, pane(DEFAULTS, view, CLAUDE, columns));
+  });
 
 // An unsaved Routes and Policy draft: a tier route, the baseline, an activity cell, the activity mode and a policy value.
 const CONFIG = loadConfig();

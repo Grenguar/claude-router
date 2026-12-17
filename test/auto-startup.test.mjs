@@ -314,12 +314,18 @@ test('tax or cash blocks consume the only startup chance without a second-turn r
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-17T10:00:00Z') });
   for (const gate of ['tax', 'cash']) {
     for (const engine of ['shadow', 'auto']) {
+      // The model's own `cache` keeps a write premium that a DeepSeek ID would not get from the profile.
       const h = fixture(engine, {
-        cache: {
-          mode: 'explicit',
-          effortScope: 'separate',
-          writeMultiplier: { '5m': 1.25, '1h': 2 },
-          ttlMs: { '5m': 300000, '1h': 3600000 },
+        models: {
+          flash: {
+            capability: { low: 1, high: 2, max: 3 },
+            cache: {
+              mode: 'explicit',
+              effortScope: 'separate',
+              writeMultiplier: { '5m': 1.25, '1h': 2 },
+              ttlMs: { '5m': 300000, '1h': 3600000 },
+            },
+          },
         },
         policy: { reviewEveryRequests: 0, ...(gate === 'tax' ? { upgradeBase: 1 } : { cashCapUsd: 0 }) },
       });
@@ -392,4 +398,26 @@ test('trace loop preserves explicit routed-history marker and does not invent fr
     assert.equal(traceLoop({ hasRoutedDecision }).hasRoutedDecision, hasRoutedDecision);
   }
   assert.equal(traceLoop({ requests: 2 }).hasRoutedDecision, undefined);
+});
+
+test('a reply that repeats its missed input as a cache write is counted once', async () => {
+  const h = fixture('shadow');
+  await reload(h);
+  await h.event('turn.start', { turnId: 't1', text: 'Synthetic task' });
+  await drain(
+    h.step(
+      { ...native, turnId: 't1' },
+      {
+        usage: {
+          model: MODEL,
+          input_tokens: 517,
+          cache_read_input_tokens: 29_095,
+          cache_creation_input_tokens: 517,
+          output_tokens: 5,
+        },
+      },
+    ),
+  );
+  const last = h.loop().lastRequest;
+  assert.deepEqual([last.tokens, last.cacheWriteTokens], [517 + 29_095, 0]);
 });
