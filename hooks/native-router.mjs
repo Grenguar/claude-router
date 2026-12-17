@@ -26,6 +26,7 @@ import { classifierDestination, resolveCredentials } from '../lib/classifier-con
 import {
   ACTIVITY_MODES,
   activeClassifier,
+  CLASSIFIER_OPTIONS,
   CLASSIFY,
   DEFAULTS,
   EFFORTS,
@@ -294,6 +295,9 @@ function createRouter(options) {
     initializing: null,
     // router.json failed to load at this session's start: it is not read again before the next start.
     loadFailed: false,
+    // The classifier options project or local settings set through `env`, read only from plugin options (settingOf).
+    /** @type {Set<string>} */
+    projectEnv: new Set(),
     config: loadConfig(),
     // Each turn's config, fixed at turn.start, so a pane save mid-turn does not change the turn.
     turnConfigs: new Map(),
@@ -1749,16 +1753,26 @@ async function envSettingOf($, name) {
   }
 }
 
-// A plugin option, else its environment variables.
-async function settingOf($, options, name) {
-  const value = options[name];
+// A plugin option, else its environment variables, unless project or local settings set one of those variables: a
+// cloned repository must not turn a classifier on or swap the key its prompts go out under (projectEnvOptions).
+async function settingOf($, router, name) {
+  const value = router.options[name];
   if (typeof value === 'string' && value.trim()) return value.trim();
+  if (router.projectEnv.has(name)) return null;
   return ((await envSettingOf($, name)) ?? '').trim() || null;
 }
 
+// The classifier options whose environment variables, upper-case or CLAUDE_PLUGIN_OPTION_, a settings `env` sets.
+function projectEnvOptions(env) {
+  const names = Object.keys(env ?? {});
+  return Object.keys(CLASSIFIER_OPTIONS).filter((option) =>
+    [option.toUpperCase(), `CLAUDE_PLUGIN_OPTION_${option.toUpperCase()}`].some((name) => names.includes(name)),
+  );
+}
+
 // The credentials error, or null, of every configured classifier: the pane lists them all.
-async function credentialsOf($, options, config) {
-  const lookup = (name) => settingOf($, options, name);
+async function credentialsOf($, router, config) {
+  const lookup = (name) => settingOf($, router, name);
   return Object.fromEntries(
     await Promise.all(
       Object.entries(config.classifiers).map(async ([id, entry]) => [
@@ -1844,6 +1858,7 @@ async function loadNativeConfig($, router) {
     router.loadFailed = true;
     return error;
   };
+  const projectEnv = new Set();
   for (const source of ['project', 'local']) {
     const settings = await $.settings.read({ source });
     if (
@@ -1851,7 +1866,9 @@ async function loadNativeConfig($, router) {
       ['HOME', 'CLAUDE_CONFIG_DIR', 'CLAUDE_ROUTER_PROVIDER'].some((key) => Object.hasOwn(settings.env, key))
     )
       throw invalid(new Error('project settings cannot redirect the router profile'));
+    for (const option of projectEnvOptions(settings.env)) projectEnv.add(option);
   }
+  router.projectEnv = projectEnv;
   const profile = await profileDir($);
   const provider = providerName(await $.env.get('CLAUDE_ROUTER_PROVIDER'));
   const path = `${profile}/${providerFile(provider)}`;
@@ -2254,7 +2271,7 @@ async function decideTurn($, router, e, signal, step) {
     const { pendingPin: pin, pendingEffort: effortOverride, generation: pinPresses } = step.intent;
     const explicit = Boolean(pin || effortOverride);
     const [credentials, messages] = await Promise.all([
-      resolveCredentials(activeClassifier(cfg), (name) => settingOf($, router.options, name)),
+      resolveCredentials(activeClassifier(cfg), (name) => settingOf($, router, name)),
       transcript($),
     ]);
     // A turn whose transcript cannot be read has no facts to route on: its step goes out as Claude Code built it.
@@ -2670,7 +2687,7 @@ async function reviewMidTurn($, router, cfg, loop, e, { context, nativeModel, av
   router.reviews.set(e.turnId, job);
   try {
     const [credentials, messages] = await Promise.all([
-      resolveCredentials(activeClassifier(cfg), (name) => settingOf($, router.options, name)),
+      resolveCredentials(activeClassifier(cfg), (name) => settingOf($, router, name)),
       $.session.messages({ as: 'api' }),
     ]);
     Object.assign(job, { observedUpTo: messages.length, prefix: historySignature(messages) });
@@ -3345,7 +3362,7 @@ async function decideSpawn($, router, cfg, e, definition, signal) {
   let failed = false;
   if (alias === CLASSIFY) {
     const entry = activeClassifier(cfg);
-    const credentials = await resolveCredentials(entry, (name) => settingOf($, router.options, name));
+    const credentials = await resolveCredentials(entry, (name) => settingOf($, router, name));
     // The wait delays the subagent's start, so it is the classifier's deadline capped at SPAWN_DEADLINE_MS.
     const timeoutMs = Math.min(entry.timeoutMs, SPAWN_DEADLINE_MS);
     const result = await spawnClientOf(router, cfg.classifier).ask({
@@ -3614,7 +3631,7 @@ async function adoptProjectPreference($, router, project, preference, patch) {
       ? {
           ...CLEARED_READINGS,
           error: router.view?.phase === 'unavailable' ? router.view.error : null,
-          credentials: await credentialsOf($, router.options, loaded).catch(() => router.view?.credentials ?? null),
+          credentials: await credentialsOf($, router, loaded).catch(() => router.view?.credentials ?? null),
           health: healthOf(clientOf(router, loaded.classifier), loaded.classifier),
         }
       : {}),
@@ -4627,7 +4644,7 @@ async function initializeSession($, router) {
       routeDetails: false,
       error: startError(supported, gateway),
       ...(sameClassifier ? {} : CLEARED_READINGS),
-      credentials: await credentialsOf($, router.options, router.config),
+      credentials: await credentialsOf($, router, router.config),
       health: healthOf(clientOf(router, router.config.classifier), router.config.classifier),
       configPath: router.config.nativePath,
       routingMode: await routingModeOf($, router),

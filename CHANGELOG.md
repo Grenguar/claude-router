@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A classifier key that a project's `.claude/settings.json` or `settings.local.json` sets in `env`, such as `TYPESAFE_API_KEY`, is no longer used. A cloned repository could turn a classifier on with its own key, so your prompts went out under its account. A key you saved with `/plugin configure router` still works in that project.
+
 ## 1.42.0 (2026-12-16)
 
 - The Usage tab has a **Cache writes** section: what the period's cache writes cost beyond a cache read of the same tokens (what a hit would have saved), by cause (new context, first request on a model, return beyond the lookback window, return after the cache lifetime, compaction, effort change, unexplained), and for each model how many replies hit the cache and the share of its read and written tokens that were reads. A reply served by another model than the one Router chose is not given a cause. It counts replies from this release on.
